@@ -13,10 +13,11 @@ use refine_core::knowledge::{
     Document, DocumentRepository, ItemRepository, ObservationDocumentMeta,
 };
 use refine_core::session::{
-    annotate_observations, build_final_prompt_with_delta, cluster_session_observation_windows,
-    count_raw_phrase, experiment_card_action, experiment_card_signal, extract_experiment_card,
-    format_data_quality_stats, merge_route_results_with_budget, plan_routes, CoverageNote,
-    DataQualityStats, RouteResult, SessionAttribution, EXPERIMENT_CARD_URL, INSIGHTS_SYSTEM_PROMPT,
+    annotate_observations, attach_experiment_review, build_final_prompt_with_delta,
+    cluster_session_observation_windows, count_raw_phrase, experiment_card_action,
+    experiment_card_signal, extract_experiment_card, format_data_quality_stats,
+    merge_route_results_with_budget, plan_routes, CoverageNote, DataQualityStats, ReportGuidance,
+    RouteResult, SessionAttribution, EXPERIMENT_CARD_URL, INSIGHTS_SYSTEM_PROMPT,
     ROUTE_SYSTEM_PROMPT,
 };
 use std::collections::HashMap;
@@ -25,8 +26,7 @@ use tokio::sync::Semaphore;
 
 const DEFAULT_LLM_CONCURRENCY: usize = 4;
 const FINAL_REPORT_REQUEST_TIMEOUT_MILLIS: u64 = 300_000;
-const INSIGHTS_PROMPT_IDENTITY: &str =
-    "insights-v2:route-v4-attribution:hypothesis-loop-v7-card-window";
+const INSIGHTS_PROMPT_IDENTITY: &str = "insights-v2:route-v4-attribution:full-report-v8";
 const FINAL_ROUTE_CONTEXT_CHARS: usize = 24_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -473,6 +473,11 @@ pub async fn handle_insights(
         } else {
             (None, false)
         };
+    let guidance = match (options.with_prescription, may_propose_experiment) {
+        (true, true) => ReportGuidance::ProposeExperiment,
+        (true, false) => ReportGuidance::Actions,
+        (false, _) => ReportGuidance::Omit,
+    };
     let final_prompt = build_final_prompt_with_delta(
         &combined,
         stats,
@@ -482,7 +487,7 @@ pub async fn handle_insights(
             summary: &coverage.summary,
             trend_comparable: coverage.trend_comparable,
         }),
-        may_propose_experiment,
+        guidance,
     );
 
     let report = llm_with_retry_policy_for(
@@ -507,7 +512,7 @@ pub async fn handle_insights(
     })?;
 
     let body = match experiment_review {
-        Some(review) => format!("{review}\n\n{report}"),
+        Some(review) => attach_experiment_review(&report, &review),
         None => report.clone(),
     };
     let persisted_report = report_with_metadata(
@@ -545,7 +550,7 @@ async fn review_experiment(
     let end = due.with_timezone(&Local).format("%Y-%m-%d %H:%M %Z");
     let action =
         experiment_card_action(card.raw_content()).unwrap_or_else(|| "卡片未记录做法".into());
-    let review = format!("## 上期实验复查\n\n{action}\n\n观察期为 {start} 至 {end}。");
+    let review = format!("### 上期实验复查\n\n{action}\n\n观察期为 {start} 至 {end}。");
     if cutoff < due {
         return Ok((Some(format!("{review}\n\n观察中，原实验继续保留。")), false));
     }
@@ -597,8 +602,8 @@ mod tests {
         let store = SqliteStore::in_memory().unwrap();
         for report in [
             "## 成长处方\n旧格式",
-            "## 本周认知假设\n缺少实验",
-            "## 本周认知假设\n假设\n## 本周实验\n- **做法**: 核对范围",
+            "### 本周认知假设\n缺少实验",
+            "### 本周认知假设\n假设\n### 本周实验\n- **做法**: 核对范围",
         ] {
             let mut previous = Document::new("session-insights-experiment", "older card");
             previous.set_url(super::EXPERIMENT_CARD_URL);

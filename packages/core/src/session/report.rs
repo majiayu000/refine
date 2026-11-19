@@ -138,6 +138,15 @@ pub struct CoverageNote<'a> {
     pub trend_comparable: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReportGuidance {
+    Omit,
+    Actions,
+    ProposeExperiment,
+}
+
+const GROWTH_HEADING: &str = "## L4 成长处方";
+
 /// 构建最终报告的 LLM prompt
 pub fn build_final_prompt(
     combined_analysis: &str,
@@ -151,7 +160,11 @@ pub fn build_final_prompt(
         quality,
         None,
         None,
-        with_prescription,
+        if with_prescription {
+            ReportGuidance::ProposeExperiment
+        } else {
+            ReportGuidance::Omit
+        },
         MAX_FINAL_CONTEXT,
     )
 }
@@ -164,7 +177,7 @@ pub fn build_final_prompt_with_delta(
     quality: &DataQualityStats,
     delta_summary: Option<&str>,
     coverage: Option<CoverageNote<'_>>,
-    with_prescription: bool,
+    guidance: ReportGuidance,
 ) -> String {
     build_final_prompt_with_delta_and_budget(
         combined_analysis,
@@ -172,7 +185,7 @@ pub fn build_final_prompt_with_delta(
         quality,
         delta_summary,
         coverage,
-        with_prescription,
+        guidance,
         MAX_FINAL_CONTEXT,
     )
 }
@@ -186,7 +199,7 @@ pub fn build_final_prompt_with_delta_and_budget(
     quality: &DataQualityStats,
     delta_summary: Option<&str>,
     coverage: Option<CoverageNote<'_>>,
-    with_prescription: bool,
+    guidance: ReportGuidance,
     max_chars: usize,
 ) -> String {
     let stats_summary = format_global_stats(stats);
@@ -205,22 +218,33 @@ pub fn build_final_prompt_with_delta_and_budget(
         .map(|note| note.summary)
         .unwrap_or("未提供覆盖说明。");
 
-    let prescription_section = if with_prescription {
+    let experiment_section = if guidance == ReportGuidance::ProposeExperiment {
         r#"
 
-## 本周认知假设
+### 本周认知假设
 只写一个可在下一周的同类真实任务中用行为和结果检验的假设。格式:
 - **假设**: 一句话，可被证伪
 - **证据**: 至少 2 条可归到你的本期观测，写清各自的判断、结果和 [主体] 标签。仅在证据提供逐字原话时直接引用。会话数、协作模式比例和 Agent 失误不能佐证你的判断习惯。证据不足时，只提出待验证问题
 - **反例条件**: 下周看到什么就说明假设不成立
 
-## 本周实验
+### 本周实验
 只写一个未来 7 天内可做的小行为实验。实验的做法和结果应能直接检验上面这条假设。格式:
 - **做法**: 一句话、60 字以内，写清在什么情境下做什么（会每天显示在终端）
 - **观察信号**: 记录用户做了什么、首版交付是否达到约定、后来有没有重复纠正。缺少可判定的任务结果时保留未知
 - **检测信号**: `一个短语`——实验中约定使用的固定短语，用于定位可能相关的原始会话"#
     } else {
         ""
+    };
+    let prescription_section = if guidance == ReportGuidance::Omit {
+        String::new()
+    } else {
+        format!(
+            r#"
+
+{GROWTH_HEADING}
+### 下一步行动
+按影响、成本和已有证据排序，给最多 3 项现在可做的行动。每项写清对应哪个案例或根因、在什么任务中改变什么、用什么结果判断有效。至少一项落在取舍或协作方式；项目修复要说明如何验证复发减少。证据只支持继续观察时，明确所需证据。{experiment_section}"#,
+        )
     };
     let attribution_rules = ATTRIBUTION_RULES;
     let delta_raw = delta_summary
@@ -259,18 +283,16 @@ pub fn build_final_prompt_with_delta_and_budget(
 # Session Insights Report
 
 ## 本期变化
-依次写新增、消失、反转和证据缺口。没有证据时明确写“不可判定”，不得补猜；没有显式时序证据、数据质量或覆盖不允许时，写“趋势不可判定”。采集不完整时照写“采集不完整”。
+依次写新增、消失、反转和证据缺口，解释实际发生的变化。项目标签变动使用确定性摘要，避免推算新的项目总量。没有时序证据或覆盖不可比时写“趋势不可判定”。采集不完整时照写“采集不完整”。
 
-## 本周你作出的判断
-最多 3 条，只用可归到你的观测：写原话要点、所在项目和后续结果。没有时写“本周无可归到你的判断证据”。会话数、认知水平标签、项目数或 bug/decision 数量不代表能力、工时、缺陷率或回报。
-{prescription_section}
+## L1 项目事实
+按有真实进展的重点项目分段。每段交代实际任务、用户作出的判断、Agent 的执行、产物或核验结果和仍缺的证据。优先引用输入提供的项目名、原话、版本、PR 或测试结果。没有原话时用转述。把临时目录、批量实验标识和真实项目区分开，项目标签数只使用确定性清单提供的统计。
 
-## 稳定基线
-一段话概括仍然成立的整体状态，附关键数字并引用具体项目名。
+## L2 技术决策与模式
+把跨项目反复出现的决策连起来。每个模式列出至少两个独立案例和结果，解释解决了什么、取舍的代价、适用边界；单例保留为项目观察。只把明示或明确接受的判断归给用户。若证据足够，补一个技术雷达，写清工具或方案是在稳定使用、试用、评估还是暂缓，并附真实使用或决策证据。
 
-## 阻力热点
-最多 3 行表格: | 问题类型 | 频率 | 典型例子 | 归因 |
-归因只能填：用户事前未说明 / 用户已说明但 Agent 违背 / Agent 执行问题 / 主体不明，依据判断主体规则。"#,
+## L3 阻力与根因
+按重复的机制整理阻力。追踪触发条件、实际哪里偏离、该由谁承担、出现了什么返工或损失，以及怎样提前发现。把真实案例和根因推断分开；频率仅使用输入支持且单位明确的数字。再分析 AI 协作在哪一步帮忙、在哪一步出错、用户何时介入以及结果。会话数、认知水平标签、项目数和 bug/decision 数量只描述观测，不作为能力、工时或缺陷率指标。{prescription_section}"#,
             sessions = total_sessions,
             delta = delta,
             coverage = coverage,
@@ -314,21 +336,36 @@ fn truncate_component(text: &str, max_chars: usize) -> String {
 /// Active experiment card, shown by `mirror motd` and carried through its seven-day window.
 pub const EXPERIMENT_CARD_URL: &str = "insights-v2://experiment/latest";
 
-const CARD_START: &str = "## 本周认知假设";
-const CARD_END: &str = "## 稳定基线";
+const CARD_START: &str = "### 本周认知假设";
+const EXPERIMENT_START: &str = "### 本周实验";
+
+/// Place the program's observation evidence in L4, separate from model prose.
+pub fn attach_experiment_review(report: &str, review: &str) -> String {
+    let marker = format!("\n{GROWTH_HEADING}\n");
+    match report.split_once(&marker) {
+        Some((before, after)) => format!("{before}{marker}\n{review}\n\n{}", after.trim_start()),
+        None => format!("{report}\n\n{GROWTH_HEADING}\n\n{review}"),
+    }
+}
 
 /// The hypothesis + experiment sections of a weekly report.
 pub fn extract_experiment_card(report: &str) -> Option<String> {
     let lines: Vec<&str> = report.lines().collect();
     let start = lines.iter().position(|line| line.trim() == CARD_START)?;
-    let rest = &lines[start..];
-    let end = rest
+    let next = &lines[start + 1..];
+    let is_section = |line: &&str| {
+        let line = line.trim_start();
+        line.starts_with("## ") || line.starts_with("### ")
+    };
+    let experiment = next.iter().position(is_section)?;
+    if next[experiment].trim() != EXPERIMENT_START {
+        return None;
+    }
+    let end = next[experiment + 1..]
         .iter()
-        .position(|line| line.trim() == CARD_END)
-        .unwrap_or(rest.len());
-    let card = &rest[..end];
-    card.iter().position(|line| line.trim() == "## 本周实验")?;
-    Some(card.join("\n").trim().to_string())
+        .position(is_section)
+        .map_or(lines.len(), |index| start + 2 + experiment + index);
+    Some(lines[start..end].join("\n").trim().to_string())
 }
 
 /// The value of a `- **label**: value` bullet in an experiment card.
@@ -438,7 +475,7 @@ mod tests {
     }
 
     #[test]
-    fn delta_prompt_leads_with_changes_before_baseline() {
+    fn delta_prompt_leads_with_changes_before_project_facts() {
         let stats = GlobalStats {
             total_sessions: 1,
             total_decisions: 0,
@@ -455,10 +492,11 @@ mod tests {
             &DataQualityStats::default(),
             Some("新增: refine"),
             None,
-            false,
+            ReportGuidance::Omit,
         );
-        assert!(prompt.find("## 本期变化").unwrap() < prompt.find("## 稳定基线").unwrap());
+        assert!(prompt.find("## 本期变化").unwrap() < prompt.find("## L1 项目事实").unwrap());
         assert!(prompt.contains("新增: refine"));
+        assert!(!prompt.contains(GROWTH_HEADING));
     }
 
     #[test]
@@ -480,7 +518,7 @@ mod tests {
             &DataQualityStats::default(),
             Some(&"变化证据".repeat(2_000)),
             None,
-            true,
+            ReportGuidance::ProposeExperiment,
             cap,
         );
         assert!(prompt.chars().count() <= cap);
@@ -511,11 +549,11 @@ mod tests {
             &DataQualityStats::default(),
             Some("新增: refine"),
             None,
-            true,
+            ReportGuidance::ProposeExperiment,
         );
-        let hypothesis = prompt.find("## 本周认知假设\n只写一个").unwrap();
-        let experiment = prompt.find("## 本周实验").unwrap();
-        assert!(hypothesis < experiment);
+        let hypothesis = prompt.find(CARD_START).unwrap();
+        let experiment = prompt.find(EXPERIMENT_START).unwrap();
+        assert!(prompt.find(GROWTH_HEADING).unwrap() < hypothesis && hypothesis < experiment);
         assert!(prompt.contains("实验的做法和结果应能直接检验上面这条假设"));
         assert!(prompt.contains("首版交付是否达到约定"));
         assert!(prompt.contains("**检测信号**"));
@@ -532,20 +570,31 @@ mod tests {
             &DataQualityStats::default(),
             None,
             None,
-            false,
+            ReportGuidance::Actions,
         );
-        assert!(!prompt.contains("## 本周认知假设"));
-        assert!(!prompt.contains("## 本周实验"));
+        assert!(prompt.contains(GROWTH_HEADING));
+        assert!(prompt.contains("### 下一步行动"));
+        assert!(!prompt.contains(CARD_START));
+        assert!(!prompt.contains(EXPERIMENT_START));
+    }
+
+    #[test]
+    fn experiment_review_is_inserted_under_growth_and_before_new_actions() {
+        let report = "## L3 阻力与根因\n\n根因\n\n## L4 成长处方\n\n### 下一步行动\n行动";
+        let review = "### 上期实验复查\n\n观察中，原实验继续保留。";
+        let combined = attach_experiment_review(report, review);
+        assert!(combined.contains(&format!("{GROWTH_HEADING}\n\n{review}\n\n### 下一步行动")));
+        assert_eq!(combined.matches(GROWTH_HEADING).count(), 1);
     }
 
     #[test]
     fn experiment_card_spans_hypothesis_and_experiment_only() {
-        let report = "# Session Insights Report\n\n## 上周假设复查\n首期\n\n## 本周认知假设\n- **假设**: A\n\n## 本周实验\n- **做法**: B\n\n## 稳定基线\n基线";
+        let report = "# Session Insights Report\n\n## L4 成长处方\n\n### 上期实验复查\n首期\n\n### 本周认知假设\n- **假设**: A\n\n### 本周实验\n- **做法**: B\n\n### 附录\n补充";
         let card = extract_experiment_card(report).unwrap();
-        assert!(card.starts_with("## 本周认知假设"));
+        assert!(card.starts_with(CARD_START));
         assert!(card.contains("**做法**: B"));
-        assert!(!card.contains("稳定基线"));
-        assert!(!card.contains("上周假设复查"));
+        assert!(!card.contains("附录"));
+        assert!(!card.contains("上期实验复查"));
         assert!(extract_experiment_card("# 旧格式报告\n## 成长处方").is_none());
     }
 
@@ -564,10 +613,10 @@ mod tests {
     #[test]
     fn experiment_card_requires_ordered_complete_sections() {
         for report in [
-            "## 本周认知假设\n假设",
-            "## 本周实验\n做法\n## 本周认知假设\n假设",
-            "## 本周认知假设\n假设\n## 稳定基线\n基线\n## 本周实验\n做法",
-            "正文提到 ## 本周认知假设\n假设\n## 本周实验\n做法",
+            "### 本周认知假设\n假设",
+            "### 本周实验\n做法\n### 本周认知假设\n假设",
+            "### 本周认知假设\n假设\n## 附录\n补充\n### 本周实验\n做法",
+            "正文提到 ### 本周认知假设\n假设\n### 本周实验\n做法",
         ] {
             assert!(extract_experiment_card(report).is_none(), "{report}");
         }
@@ -587,7 +636,7 @@ mod tests {
                 summary,
                 trend_comparable: false,
             }),
-            true,
+            ReportGuidance::Actions,
         );
         assert!(prompt.contains(summary));
         assert!(prompt.contains("前后两期覆盖不可比：不得输出任何认知、能力或习惯的升降"));
@@ -603,38 +652,39 @@ mod tests {
                 summary: "- 纵向可比: 可比",
                 trend_comparable: true,
             }),
-            true,
+            ReportGuidance::Actions,
         );
         assert!(!comparable.contains("前后两期覆盖不可比"));
         assert!(comparable.contains("同类任务的前后证据"));
     }
 
     #[test]
-    fn final_prompt_carries_attribution_rules_and_drops_habit_column() {
+    fn full_report_preserves_attribution_and_rebuilds_analysis_layers() {
         let prompt = build_final_prompt_with_delta(
             "analysis",
             &one_session_stats(),
             &DataQualityStats::default(),
             None,
             None,
-            true,
+            ReportGuidance::ProposeExperiment,
         );
         assert!(prompt.contains(ATTRIBUTION_RULES));
-        assert!(prompt.contains("| 问题类型 | 频率 | 典型例子 | 归因 |"));
-        assert!(
-            prompt.contains("用户事前未说明 / 用户已说明但 Agent 违背 / Agent 执行问题 / 主体不明")
-        );
         assert!(!prompt.contains("背后的判断习惯"));
-        assert!(prompt.contains("## 本周你作出的判断"));
+        let layers = [
+            "## L1 项目事实",
+            "## L2 技术决策与模式",
+            "## L3 阻力与根因",
+            GROWTH_HEADING,
+        ];
+        for neighbors in layers.windows(2) {
+            assert!(prompt.find(neighbors[0]).unwrap() < prompt.find(neighbors[1]).unwrap());
+        }
+        assert!(prompt.contains("至少两个独立案例"));
         // Prior-period friction is absent from the LLM input, so do not ask
         // it to invent a longitudinal comparison of corrections.
         assert!(!prompt.contains("## 重复纠正与返工"));
         // Without a coverage note nothing may claim complete collection.
         assert!(prompt.contains("未提供覆盖说明：不能声称采集完整"));
-        // The judgement section sits before the card, so the card stays intact.
-        assert!(
-            prompt.find("## 本周你作出的判断").unwrap() < prompt.find("## 本周认知假设").unwrap()
-        );
         assert!(INSIGHTS_SYSTEM_PROMPT.contains("Agent 的执行错误不得算作用户的认知习惯"));
     }
 }
