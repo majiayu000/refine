@@ -33,7 +33,7 @@ impl PhraseHits {
             .collect::<Vec<_>>()
             .join("，");
         let mut out = format!(
-            "短语「{}」在本期原始会话中出现 {}{} 行（{}）。跨宿主会话数无法可靠计算：raw search 未提供完整会话身份。",
+            "短语「{}」在观察期内的原始会话中出现 {}{} 行（{}）。跨宿主会话数无法可靠计算。",
             self.phrase,
             if self.truncated { "至少 " } else { "" },
             self.rows,
@@ -56,10 +56,12 @@ struct SearchEnvelope {
 
 #[derive(Debug, Deserialize)]
 struct SearchRow {
+    id: i64,
     role: String,
     content: String,
 }
 
+/// Count exact phrase hits within `[since, until)`.
 pub fn count_raw_phrase(
     phrase: &str,
     since: DateTime<Utc>,
@@ -75,7 +77,12 @@ fn count_raw_phrase_with_runner<R: Runner>(
     until: DateTime<Utc>,
 ) -> Result<PhraseHits> {
     ensure!(!phrase.trim().is_empty(), "phrase to count is empty");
+    // Remem uses inclusive, second-resolution bounds. Omit the issuance second
+    // if the card was written partway through it.
+    let since_epoch = since.timestamp() + i64::from(since.timestamp_subsec_nanos() != 0);
+    let until_epoch = until.timestamp() - i64::from(until.timestamp_subsec_nanos() == 0);
     let mut rows = 0usize;
+    let mut scanned = 0usize;
     let mut by_role = BTreeMap::new();
     let mut samples = Vec::new();
     let mut truncated = false;
@@ -85,13 +92,13 @@ fn count_raw_phrase_with_runner<R: Runner>(
             "search".to_string(),
             phrase.to_string(),
             "--since".to_string(),
-            since.timestamp().to_string(),
+            since_epoch.to_string(),
             "--until".to_string(),
-            until.timestamp().to_string(),
+            until_epoch.to_string(),
             "--limit".to_string(),
             PAGE_SIZE.to_string(),
             "--offset".to_string(),
-            rows.to_string(),
+            scanned.to_string(),
             "--json".to_string(),
         ];
         let page: SearchEnvelope = run_json(runner, &args, "raw search")?;
@@ -102,16 +109,25 @@ fn count_raw_phrase_with_runner<R: Runner>(
             page.results.len()
         );
         for row in &page.results {
+            if !row.content.contains(phrase) {
+                continue;
+            }
+            rows += 1;
             *by_role.entry(row.role.clone()).or_insert(0) += 1;
             if samples.len() < SAMPLE_COUNT {
-                samples.push(format!("[{}] {}", row.role, excerpt(&row.content, phrase)));
+                samples.push(format!(
+                    "[{}，原文 #{}] {}",
+                    row.role,
+                    row.id,
+                    excerpt(&row.content, phrase)
+                ));
             }
         }
-        rows += page.results.len();
+        scanned += page.results.len();
         if !page.has_more || page.results.is_empty() {
             break;
         }
-        if rows >= MAX_ROWS {
+        if scanned >= MAX_ROWS {
             truncated = true;
             break;
         }
@@ -168,7 +184,7 @@ mod tests {
     }
 
     fn row(session: &str, role: &str, content: &str) -> Value {
-        json!({"session_id": session, "project": "/repo", "role": role, "content": content})
+        json!({"id": 123, "session_id": session, "project": "/repo", "role": role, "content": content})
     }
 
     fn window() -> (DateTime<Utc>, DateTime<Utc>) {
@@ -182,9 +198,10 @@ mod tests {
     fn counts_rows_and_roles_across_pages_without_claiming_session_count() {
         let runner = PagedRunner {
             pages: RefCell::new(VecDeque::from([
-                json!({"count": 2, "has_more": true, "results": [
+                json!({"count": 3, "has_more": true, "results": [
                     row("s1", "assistant", "已验：读回两个文件 没验：新会话"),
-                    row("s1", "user", "记得写 已验：")
+                    row("s1", "user", "记得写 已验："),
+                    row("s1", "user", "已验: 与约定的逐字短语不同")
                 ]}),
                 json!({"count": 1, "has_more": false, "results": [
                     row("s2", "assistant", "已验：截图")
@@ -202,10 +219,11 @@ mod tests {
         assert_eq!(calls.len(), 2);
         assert_eq!(
             calls[1][calls[1].len() - 2],
-            "2",
-            "second page starts at offset 2"
+            "3",
+            "pagination advances over filtered rows as well"
         );
         assert!(calls[0].contains(&since.timestamp().to_string()));
+        assert!(calls[0].contains(&(until.timestamp() - 1).to_string()));
         assert!(hits.render().contains("出现 3 行"));
         assert!(hits.render().contains("跨宿主会话数无法可靠计算"));
     }
@@ -219,9 +237,16 @@ mod tests {
             calls: RefCell::new(Vec::new()),
         };
         let (since, until) = window();
-        let hits = count_raw_phrase_with_runner(&runner, "已验：", since, until).unwrap();
+        let hits = count_raw_phrase_with_runner(
+            &runner,
+            "已验：",
+            since + chrono::Duration::milliseconds(500),
+            until,
+        )
+        .unwrap();
         assert_eq!(hits.rows, 0);
         assert!(hits.render().contains("出现 0 行（无）"));
+        assert!(runner.calls.borrow()[0].contains(&(since.timestamp() + 1).to_string()));
     }
 
     #[test]

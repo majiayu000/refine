@@ -151,7 +151,6 @@ pub fn build_final_prompt(
         quality,
         None,
         None,
-        None,
         with_prescription,
         MAX_FINAL_CONTEXT,
     )
@@ -165,7 +164,6 @@ pub fn build_final_prompt_with_delta(
     quality: &DataQualityStats,
     delta_summary: Option<&str>,
     coverage: Option<CoverageNote<'_>>,
-    previous_card: Option<&str>,
     with_prescription: bool,
 ) -> String {
     build_final_prompt_with_delta_and_budget(
@@ -174,7 +172,6 @@ pub fn build_final_prompt_with_delta(
         quality,
         delta_summary,
         coverage,
-        previous_card,
         with_prescription,
         MAX_FINAL_CONTEXT,
     )
@@ -183,18 +180,12 @@ pub fn build_final_prompt_with_delta(
 /// Every prompt section shares one strict Unicode-character budget. Static
 /// headings, separators, quality text, templates, and truncation markers are
 /// accounted before allocating the remaining budget to dynamic evidence.
-///
-/// `previous_card` is last week's hypothesis + experiment (see
-/// [`extract_experiment_card`]); the prescription section reviews it before
-/// proposing this week's card.
-#[allow(clippy::too_many_arguments)]
 pub fn build_final_prompt_with_delta_and_budget(
     combined_analysis: &str,
     stats: &GlobalStats,
     quality: &DataQualityStats,
     delta_summary: Option<&str>,
     coverage: Option<CoverageNote<'_>>,
-    previous_card: Option<&str>,
     with_prescription: bool,
     max_chars: usize,
 ) -> String {
@@ -217,35 +208,25 @@ pub fn build_final_prompt_with_delta_and_budget(
     let prescription_section = if with_prescription {
         r#"
 
-## 上周假设复查
-逐条对照上次保存的认知假设与实验，用本期具体会话判断是否执行、是否有效。若卡片附有“确定性计数”，如实报告原始会话中固定短语的命中行数。0 行只表示未观察到该短语。缺少直接行为证据时写“是否执行未知”。命中时也要核对样例的说话者、上下文和任务结果，区分实际执行与引用或讨论。证据不足时保留假设待验证。没有上期卡片时只写“首期，无可复查假设”。
-
 ## 本周认知假设
-只写一个关于“你如何思考、判断或决策”的假设（不是代码或项目该改什么）。格式:
+只写一个可在下一周的同类真实任务中用行为和结果检验的假设。格式:
 - **假设**: 一句话，可被证伪
 - **证据**: 至少 2 条可归到你的本期观测，写清各自的判断、结果和 [主体] 标签。仅在证据提供逐字原话时直接引用。会话数、协作模式比例和 Agent 失误不能佐证你的判断习惯。证据不足时，只提出待验证问题
 - **反例条件**: 下周看到什么就说明假设不成立
 
 ## 本周实验
-只写一个未来 7 天内可做的小行为实验，服务于检验上面的假设。格式:
+只写一个未来 7 天内可做的小行为实验。实验的做法和结果应能直接检验上面这条假设。格式:
 - **做法**: 一句话、60 字以内，写清在什么情境下做什么（会每天显示在终端）
-- **观察信号**: 下周复查时在会话里看什么来判断是否发生、是否有效
-- **检测信号**: `一个短语`——实验真正执行时会逐字出现在聊天里的固定短语（如约定要写的行首），refine 下周据此直接统计原始会话"#
+- **观察信号**: 记录用户做了什么、首版交付是否达到约定、后来有没有重复纠正。缺少可判定的任务结果时保留未知
+- **检测信号**: `一个短语`——实验中约定使用的固定短语，用于定位可能相关的原始会话"#
     } else {
         ""
     };
-    // Demote the card's headings so they cannot be mistaken for the output structure.
-    let previous_card_raw = previous_card
-        .map(str::trim)
-        .filter(|card| !card.is_empty())
-        .map(|card| card.replace("## ", "### "))
-        .unwrap_or_else(|| "无（首期）".to_string());
-
     let attribution_rules = ATTRIBUTION_RULES;
     let delta_raw = delta_summary
         .unwrap_or("未提供可比较的前一等长窗口。本报告是显式全历史 snapshot，不输出跨期变化。");
     let total_sessions = stats.total_sessions;
-    let render = |delta: &str, coverage: &str, stats: &str, analysis: &str, card: &str| {
+    let render = |delta: &str, coverage: &str, stats: &str, analysis: &str| {
         format!(
             r#"以下是对一位开发者 {sessions} 个 AI 编程会话的多维度分析结果。
 请综合所有分析，生成一份聚焦认知升级的周报。不要恭维，不要评定能力段位或给出专家占比。
@@ -268,15 +249,12 @@ pub fn build_final_prompt_with_delta_and_budget(
 ## 判断主体
 {attribution_rules}
 
-## 上周的认知假设与实验
-{card}
-
 ## 各维度分析
 {analysis}
 
 ---
 
-请生成最终报告，严格按以下结构输出 markdown:
+请生成最终报告，只输出以下 Markdown 章节:
 
 # Session Insights Report
 
@@ -301,25 +279,21 @@ pub fn build_final_prompt_with_delta_and_budget(
             quality = quality_summary,
             trend_guard = trend_guard,
             attribution_rules = attribution_rules,
-            card = card,
             analysis = analysis,
         )
     };
 
-    let skeleton = render("", "", "", "", "");
+    let skeleton = render("", "", "", "");
     let remaining = max_chars.saturating_sub(skeleton.chars().count());
     let delta_budget = remaining / 5;
     let coverage_budget = remaining / 10;
     let stats_budget = remaining / 8;
-    let card_budget = remaining / 10;
-    let analysis_budget =
-        remaining.saturating_sub(delta_budget + coverage_budget + stats_budget + card_budget);
+    let analysis_budget = remaining.saturating_sub(delta_budget + coverage_budget + stats_budget);
     let delta = truncate_component(delta_raw, delta_budget);
     let coverage = truncate_component(coverage_raw, coverage_budget);
     let stats = truncate_component(&stats_summary, stats_budget);
-    let card = truncate_component(&previous_card_raw, card_budget);
     let analysis = truncate_component(combined_analysis, analysis_budget);
-    let prompt = render(&delta, &coverage, &stats, &analysis, &card);
+    let prompt = render(&delta, &coverage, &stats, &analysis);
     truncate_component(&prompt, max_chars)
 }
 
@@ -337,15 +311,13 @@ fn truncate_component(text: &str, max_chars: usize) -> String {
     truncated
 }
 
-/// Latest hypothesis + experiment card, overwritten each week, reviewed by the
-/// next report and shown by `mirror motd`.
+/// Active experiment card, shown by `mirror motd` and carried through its seven-day window.
 pub const EXPERIMENT_CARD_URL: &str = "insights-v2://experiment/latest";
 
 const CARD_START: &str = "## 本周认知假设";
 const CARD_END: &str = "## 稳定基线";
 
-/// The hypothesis + experiment sections of a weekly report, carried into the
-/// next week's prompt for review. `None` when the report has no card.
+/// The hypothesis + experiment sections of a weekly report.
 pub fn extract_experiment_card(report: &str) -> Option<String> {
     let lines: Vec<&str> = report.lines().collect();
     let start = lines.iter().position(|line| line.trim() == CARD_START)?;
@@ -384,7 +356,7 @@ pub fn experiment_card_action(card: &str) -> Option<String> {
 }
 
 pub const INSIGHTS_SYSTEM_PROMPT: &str = "你是认知教练。\
-基于开发者的真实编程会话观测数据，找出可证伪的思维模式假设并设计小实验。\
+基于真实编程会话的观测数据分析证据。只在输出提纲要求时提出可证伪假设和实验。\
 所有判断必须引用具体数据作为证据。禁止泛泛而谈。\
 Agent 的执行错误不得算作用户的认知习惯；判断主体不明时保留未知，不据此评价用户。\
 使用中文。用第二人称'你'。";
@@ -483,7 +455,6 @@ mod tests {
             &DataQualityStats::default(),
             Some("新增: refine"),
             None,
-            None,
             false,
         );
         assert!(prompt.find("## 本期变化").unwrap() < prompt.find("## 稳定基线").unwrap());
@@ -509,7 +480,6 @@ mod tests {
             &DataQualityStats::default(),
             Some(&"变化证据".repeat(2_000)),
             None,
-            Some(&"上周卡片".repeat(2_000)),
             true,
             cap,
         );
@@ -534,39 +504,38 @@ mod tests {
     }
 
     #[test]
-    fn weekly_prompt_reviews_last_card_before_proposing_one() {
+    fn weekly_prompt_aligns_experiment_with_the_hypothesis() {
         let prompt = build_final_prompt_with_delta(
             "analysis",
             &one_session_stats(),
             &DataQualityStats::default(),
             Some("新增: refine"),
             None,
-            Some("## 本周认知假设\n- **假设**: 需求模糊时先委托再纠偏"),
             true,
         );
-        assert!(prompt.contains("需求模糊时先委托再纠偏"));
-        let review = prompt.find("## 上周假设复查").unwrap();
         let hypothesis = prompt.find("## 本周认知假设\n只写一个").unwrap();
         let experiment = prompt.find("## 本周实验").unwrap();
-        assert!(review < hypothesis && hypothesis < experiment);
-        assert!(prompt.contains("0 行只表示未观察到该短语"));
-        assert!(prompt.contains("是否执行未知"));
+        assert!(hypothesis < experiment);
+        assert!(prompt.contains("实验的做法和结果应能直接检验上面这条假设"));
+        assert!(prompt.contains("首版交付是否达到约定"));
+        assert!(prompt.contains("**检测信号**"));
+        assert!(!prompt.contains("## 上期实验复查"));
         assert!(!prompt.contains("季度 OKR"));
         assert!(!prompt.contains("Dreyfus"));
     }
 
     #[test]
-    fn first_week_prompt_says_there_is_no_card() {
+    fn report_with_no_new_card_does_not_request_an_experiment() {
         let prompt = build_final_prompt_with_delta(
             "analysis",
             &one_session_stats(),
             &DataQualityStats::default(),
             None,
             None,
-            None,
-            true,
+            false,
         );
-        assert!(prompt.contains("## 上周的认知假设与实验\n无（首期）"));
+        assert!(!prompt.contains("## 本周认知假设"));
+        assert!(!prompt.contains("## 本周实验"));
     }
 
     #[test]
@@ -605,21 +574,6 @@ mod tests {
     }
 
     #[test]
-    fn weekly_prompt_asks_for_a_countable_signal_and_uses_counts() {
-        let prompt = build_final_prompt_with_delta(
-            "analysis",
-            &one_session_stats(),
-            &DataQualityStats::default(),
-            None,
-            None,
-            None,
-            true,
-        );
-        assert!(prompt.contains("**检测信号**"));
-        assert!(prompt.contains("确定性计数"));
-    }
-
-    #[test]
     fn incomparable_coverage_forbids_rise_and_fall_conclusions() {
         // Issue #264: 47 sessions from two sources against 2 from one.
         let summary =
@@ -633,7 +587,6 @@ mod tests {
                 summary,
                 trend_comparable: false,
             }),
-            None,
             true,
         );
         assert!(prompt.contains(summary));
@@ -650,7 +603,6 @@ mod tests {
                 summary: "- 纵向可比: 可比",
                 trend_comparable: true,
             }),
-            None,
             true,
         );
         assert!(!comparable.contains("前后两期覆盖不可比"));
@@ -663,7 +615,6 @@ mod tests {
             "analysis",
             &one_session_stats(),
             &DataQualityStats::default(),
-            None,
             None,
             None,
             true,
@@ -682,7 +633,7 @@ mod tests {
         assert!(prompt.contains("未提供覆盖说明：不能声称采集完整"));
         // The judgement section sits before the card, so the card stays intact.
         assert!(
-            prompt.find("## 本周你作出的判断").unwrap() < prompt.find("## 上周假设复查").unwrap()
+            prompt.find("## 本周你作出的判断").unwrap() < prompt.find("## 本周认知假设").unwrap()
         );
         assert!(INSIGHTS_SYSTEM_PROMPT.contains("Agent 的执行错误不得算作用户的认知习惯"));
     }

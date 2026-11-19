@@ -7,16 +7,17 @@ use crate::insights_manifest::{
     rotation_seed, route_plan_identity, source_revision, EventTimeWindow, InsightsManifest,
 };
 use anyhow::{Context, Result};
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Local, Utc};
 use refine_core::infra::{llm_with_retry_policy_for, LlmClient, LlmRetryPolicy};
 use refine_core::knowledge::{
     Document, DocumentRepository, ItemRepository, ObservationDocumentMeta,
 };
 use refine_core::session::{
     annotate_observations, build_final_prompt_with_delta, cluster_session_observation_windows,
-    count_raw_phrase, experiment_card_signal, extract_experiment_card, format_data_quality_stats,
-    merge_route_results_with_budget, plan_routes, CoverageNote, DataQualityStats, RouteResult,
-    SessionAttribution, EXPERIMENT_CARD_URL, INSIGHTS_SYSTEM_PROMPT, ROUTE_SYSTEM_PROMPT,
+    count_raw_phrase, experiment_card_action, experiment_card_signal, extract_experiment_card,
+    format_data_quality_stats, merge_route_results_with_budget, plan_routes, CoverageNote,
+    DataQualityStats, RouteResult, SessionAttribution, EXPERIMENT_CARD_URL, INSIGHTS_SYSTEM_PROMPT,
+    ROUTE_SYSTEM_PROMPT,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -25,7 +26,7 @@ use tokio::sync::Semaphore;
 const DEFAULT_LLM_CONCURRENCY: usize = 4;
 const FINAL_REPORT_REQUEST_TIMEOUT_MILLIS: u64 = 300_000;
 const INSIGHTS_PROMPT_IDENTITY: &str =
-    "insights-v2:route-v4-attribution:hypothesis-loop-v6-observed-signals";
+    "insights-v2:route-v4-attribution:hypothesis-loop-v7-card-window";
 const FINAL_ROUTE_CONTEXT_CHARS: usize = 24_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -466,19 +467,12 @@ pub async fn handle_insights(
         FINAL_ROUTE_CONTEXT_CHARS,
         rotation_seed(&quality.cohort_identity),
     );
-    let previous_card = if options.with_prescription {
-        doc_store
-            .find_by_url(EXPERIMENT_CARD_URL)
-            .await
-            .context("读取上周认知假设卡片失败")?
-            .map(|document| document.raw_content().to_string())
-    } else {
-        None
-    };
-    let previous_card = match (previous_card, manifest.current_window.event_time.start) {
-        (Some(card), Some(since)) => Some(with_signal_counts(card, since, cutoff).await),
-        (card, _) => card,
-    };
+    let (experiment_review, may_propose_experiment) =
+        if options.with_prescription && !options.all_snapshot {
+            review_experiment(doc_store.as_ref(), cutoff).await?
+        } else {
+            (None, false)
+        };
     let final_prompt = build_final_prompt_with_delta(
         &combined,
         stats,
@@ -488,8 +482,7 @@ pub async fn handle_insights(
             summary: &coverage.summary,
             trend_comparable: coverage.trend_comparable,
         }),
-        previous_card.as_deref(),
-        options.with_prescription,
+        may_propose_experiment,
     );
 
     let report = llm_with_retry_policy_for(
@@ -513,8 +506,12 @@ pub async fn handle_insights(
         )
     })?;
 
+    let body = match experiment_review {
+        Some(review) => format!("{review}\n\n{report}"),
+        None => report.clone(),
+    };
     let persisted_report = report_with_metadata(
-        &report,
+        &body,
         options.period,
         quality,
         &manifest,
@@ -524,55 +521,58 @@ pub async fn handle_insights(
     println!("{}", persisted_report);
 
     persist_report(&persisted_report, options.all_snapshot, doc_store.as_ref()).await?;
-    if options.with_prescription {
+    if may_propose_experiment {
         persist_experiment_card(&report, doc_store.as_ref()).await?;
     }
     Ok(())
 }
 
-/// Attach a deterministic count of the card's detection phrase in raw sessions,
-/// so the review does not depend on whether LLM summaries kept the behaviour.
-async fn with_signal_counts(
-    card: String,
-    since: chrono::DateTime<Utc>,
-    until: chrono::DateTime<Utc>,
-) -> String {
-    let Some(phrase) = experiment_card_signal(&card) else {
-        return card;
+async fn review_experiment(
+    doc_store: &dyn DocumentRepository,
+    cutoff: DateTime<Utc>,
+) -> Result<(Option<String>, bool)> {
+    let Some(card) = doc_store
+        .find_by_url(EXPERIMENT_CARD_URL)
+        .await
+        .context("读取上期实验卡片失败")?
+    else {
+        return Ok((None, true));
     };
-    let counted = {
-        let phrase = phrase.clone();
-        tokio::task::spawn_blocking(move || count_raw_phrase(&phrase, since, until)).await
-    };
-    let evidence = match counted {
-        Ok(Ok(hits)) => {
-            println!(
-                "检测信号计数: 「{}」{} 行（跨宿主会话数无法可靠计算）",
-                phrase, hits.rows
-            );
-            hits.render()
+    // The existing URL is upserted, so updated_at dates the current card.
+    let since = card.updated_at();
+    let due = since + Duration::days(7);
+    let start = since.with_timezone(&Local).format("%Y-%m-%d %H:%M %Z");
+    let end = due.with_timezone(&Local).format("%Y-%m-%d %H:%M %Z");
+    let action =
+        experiment_card_action(card.raw_content()).unwrap_or_else(|| "卡片未记录做法".into());
+    let review = format!("## 上期实验复查\n\n{action}\n\n观察期为 {start} 至 {end}。");
+    if cutoff < due {
+        return Ok((Some(format!("{review}\n\n观察中，原实验继续保留。")), false));
+    }
+
+    let evidence = match experiment_card_signal(card.raw_content()) {
+        Some(phrase) => {
+            let counted =
+                tokio::task::spawn_blocking(move || count_raw_phrase(&phrase, since, due)).await;
+            match counted {
+                Ok(Ok(hits)) => hits.render(),
+                Ok(Err(error)) => format!("未取得短语计数（{error:#}）。"),
+                Err(error) => format!("未取得短语计数（{error}）。"),
+            }
         }
-        Ok(Err(error)) => format!("计数失败（{error:#}），本期不能用计数判断实验是否执行。"),
-        Err(error) => format!("计数失败（{error}），本期不能用计数判断实验是否执行。"),
+        None => "卡片未记录固定短语。".to_string(),
     };
-    format!("{card}\n\n## 确定性计数（refine 直接统计原始会话）\n{evidence}")
+    let review = format!(
+        "{review}\n\n{evidence}\n\n短语命中用于定位原文。实验是否执行及其效果待核对任务行为与结果。"
+    );
+    Ok((Some(review), true))
 }
 
 async fn persist_experiment_card(report: &str, doc_store: &dyn DocumentRepository) -> Result<()> {
-    let Some(card) = extract_experiment_card(report) else {
-        if let Some(previous) = doc_store
-            .find_by_url(EXPERIMENT_CARD_URL)
-            .await
-            .context("读取旧认知假设卡片失败")?
-        {
-            doc_store
-                .delete(previous.id())
-                .await
-                .context("清除旧认知假设卡片失败")?;
-        }
-        eprintln!(
-            "警告: 报告缺少完整的「本周认知假设」与「本周实验」，已清除旧卡片，下周无卡片可复查"
-        );
+    let Some(card) = extract_experiment_card(report).filter(|card| {
+        experiment_card_action(card).is_some() && experiment_card_signal(card).is_some()
+    }) else {
+        eprintln!("警告: 报告缺少可复查的实验卡片，保留已有卡片");
         return Ok(());
     };
     let mut doc = Document::new("session-insights-experiment", &card);
@@ -591,23 +591,63 @@ mod tests {
     use super::{parse_llm_concurrency, window_disposition, WindowDisposition};
 
     #[tokio::test]
-    async fn invalid_report_removes_previous_experiment_card() {
+    async fn invalid_report_preserves_previous_experiment_card() {
         use refine_core::infra::SqliteStore;
         use refine_core::knowledge::{Document, DocumentRepository};
         let store = SqliteStore::in_memory().unwrap();
-        for report in ["## 成长处方\n旧格式", "## 本周认知假设\n缺少实验"] {
+        for report in [
+            "## 成长处方\n旧格式",
+            "## 本周认知假设\n缺少实验",
+            "## 本周认知假设\n假设\n## 本周实验\n- **做法**: 核对范围",
+        ] {
             let mut previous = Document::new("session-insights-experiment", "older card");
             previous.set_url(super::EXPERIMENT_CARD_URL);
             store.save(&previous).await.unwrap();
             super::persist_experiment_card(report, &store)
                 .await
                 .unwrap();
-            assert!(store
+            let saved = store
                 .find_by_url(super::EXPERIMENT_CARD_URL)
                 .await
                 .unwrap()
-                .is_none());
+                .unwrap();
+            assert_eq!(saved.raw_content(), "older card");
+            assert_eq!(saved.updated_at(), previous.updated_at());
         }
+    }
+
+    #[tokio::test]
+    async fn experiment_window_uses_current_card_issue_time() {
+        use chrono::{Duration, TimeZone, Utc};
+        use refine_core::infra::SqliteStore;
+        use refine_core::knowledge::{
+            Document, DocumentId, DocumentRepository, RestoreDocumentParams,
+        };
+        let store = SqliteStore::in_memory().unwrap();
+        let issued = Utc.with_ymd_and_hms(2026, 11, 19, 8, 3, 6).unwrap();
+        let card = Document::restore(RestoreDocumentParams {
+            id: DocumentId::new(),
+            title: None,
+            raw_content: "- **做法**: 开工先明确范围".into(),
+            source: "session-insights-experiment".into(),
+            url: super::EXPERIMENT_CARD_URL.into(),
+            source_version: None,
+            captured_at: issued - Duration::days(20),
+            created_at: issued - Duration::days(20),
+            updated_at: issued,
+        });
+        store.save(&card).await.unwrap();
+        let due = issued + Duration::days(7);
+        let (review, replace) = super::review_experiment(&store, due - Duration::seconds(1))
+            .await
+            .unwrap();
+        assert!(!replace);
+        assert!(review.unwrap().contains("观察中，原实验继续保留"));
+        let (review, replace) = super::review_experiment(&store, due).await.unwrap();
+        assert!(replace);
+        let review = review.unwrap();
+        assert!(review.contains("未记录固定短语"));
+        assert!(review.contains("实验是否执行及其效果待核对"));
     }
 
     /// Issue #264 regression through the stored evidence path: the vertical
