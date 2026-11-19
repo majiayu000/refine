@@ -1,4 +1,5 @@
 use super::llm::LlmClient;
+use super::llm_budget::PROVIDER_MAX_OUTPUT_TOKENS;
 use super::llm_usage::{append_usage_record, LlmUsageRecord};
 use super::quota_state::{
     is_exhausted as is_quota_exhausted, set_exhausted as set_quota_exhausted,
@@ -8,16 +9,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-pub const DEFAULT_MAX_RETRIES: usize = 3;
-pub const DEFAULT_RETRY_BASE_DELAY_SECS: u64 = 10;
-pub const DEFAULT_REQUEST_TIMEOUT_MILLIS: u64 = 90_000;
-
-#[derive(Clone, Copy, Debug)]
-pub struct LlmRetryPolicy {
-    pub max_retries: usize,
-    pub base_delay_secs: u64,
-    pub request_timeout_millis: u64,
-}
+mod policy;
+pub use policy::{LlmRetryPolicy, DEFAULT_MAX_RETRIES, DEFAULT_RETRY_BASE_DELAY_SECS};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LlmRetryBehavior {
@@ -38,16 +31,6 @@ impl LlmRetryBehavior {
         record_persistent_quota: false,
         retry_http_429: false,
     };
-}
-
-impl Default for LlmRetryPolicy {
-    fn default() -> Self {
-        Self {
-            max_retries: DEFAULT_MAX_RETRIES,
-            base_delay_secs: DEFAULT_RETRY_BASE_DELAY_SECS,
-            request_timeout_millis: DEFAULT_REQUEST_TIMEOUT_MILLIS,
-        }
-    }
 }
 
 pub async fn llm_with_retry(
@@ -167,6 +150,9 @@ where
     };
     let client_identity = client.cache_identity();
     let run_budget = client.run_budget();
+    let max_output_tokens = policy
+        .max_output_tokens
+        .unwrap_or(PROVIDER_MAX_OUTPUT_TOKENS);
     let call_id = Uuid::new_v4().to_string();
 
     for attempt in 0..max_retries {
@@ -176,13 +162,13 @@ where
             });
         }
         let budget_reservation = run_budget
-            .map(|budget| budget.reserve(prompt, system))
+            .map(|budget| budget.reserve(prompt, system, max_output_tokens))
             .transpose()?;
 
         let started = Instant::now();
         let result = match tokio::time::timeout(
             request_timeout,
-            client.complete_with_usage(prompt, Some(system)),
+            client.complete_with_usage(prompt, Some(system), max_output_tokens),
         )
         .await
         {
@@ -228,7 +214,7 @@ where
         }
 
         match result {
-            Ok(response) => return Ok(response.content),
+            Ok(response) => return response.into_text(policy.max_output_tokens),
             Err(err @ InfraError::RateLimited { .. }) => return Err(err),
             Err(err) => {
                 if !is_retryable_error(&err, behavior.retry_http_429) || attempt == max_retries - 1
@@ -728,6 +714,7 @@ mod tests {
                 max_retries: 5,
                 base_delay_secs: 0,
                 request_timeout_millis: 100,
+                ..LlmRetryPolicy::default()
             },
             |_attempt, _max_retries, _delay_secs, _err| {},
         )
@@ -817,6 +804,7 @@ mod tests {
                 max_retries: 3,
                 base_delay_secs: 0,
                 request_timeout_millis: 10,
+                ..LlmRetryPolicy::default()
             },
             |_attempt, _max, _delay, _err| {},
         )

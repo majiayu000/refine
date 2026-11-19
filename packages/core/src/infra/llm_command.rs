@@ -536,11 +536,7 @@ exec python3 '{}'",
             "test",
             "prompt",
             "system",
-            crate::infra::LlmRetryPolicy {
-                max_retries: 1,
-                base_delay_secs: 0,
-                request_timeout_millis: 100,
-            },
+            crate::infra::LlmRetryPolicy::new(1, 0, 100),
             |_attempt, _max_retries, _delay_secs, _err| {},
         )
         .await

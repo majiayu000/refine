@@ -26,6 +26,7 @@ pub struct LlmTokenUsage {
 pub struct LlmCompletion {
     pub content: String,
     pub usage: Option<LlmTokenUsage>,
+    truncated: bool,
 }
 
 impl LlmCompletion {
@@ -33,13 +34,27 @@ impl LlmCompletion {
         Self {
             content,
             usage: None,
+            truncated: false,
         }
+    }
+
+    pub(crate) fn into_text(self, required_output_limit: Option<u64>) -> InfraResult<String> {
+        if let Some(limit) = required_output_limit {
+            let output_tokens = self.usage.as_ref().and_then(|usage| usage.output_tokens);
+            if self.truncated || output_tokens.is_some_and(|tokens| tokens >= limit) {
+                return Err(InfraError::LlmParse(format!(
+                    "输出达到 token 上限（{limit}），结果被截断"
+                )));
+            }
+        }
+        Ok(self.content)
     }
 }
 
 #[derive(Deserialize)]
 pub(crate) struct ClaudeResponse {
     content: Vec<ClaudeContent>,
+    stop_reason: Option<String>,
     usage: Option<ClaudeUsage>,
 }
 
@@ -78,7 +93,12 @@ impl ClaudeResponse {
                 reasoning_tokens: None,
             }
         });
-        Ok(LlmCompletion { content, usage })
+        let truncated = self.stop_reason.as_deref() == Some("max_tokens");
+        Ok(LlmCompletion {
+            content,
+            usage,
+            truncated,
+        })
     }
 }
 
@@ -91,6 +111,7 @@ pub(crate) struct OpenAIResponse {
 #[derive(Deserialize)]
 struct OpenAIChoice {
     message: OpenAIMessage,
+    finish_reason: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -119,11 +140,16 @@ struct OpenAICompletionTokenDetails {
 
 impl OpenAIResponse {
     pub(crate) fn into_completion(self) -> InfraResult<LlmCompletion> {
-        let content = self
+        let choice = self
             .choices
-            .first()
-            .and_then(|choice| choice.message.content.clone())
+            .into_iter()
+            .next()
             .ok_or_else(|| InfraError::LlmParse("空响应".into()))?;
+        let content = choice
+            .message
+            .content
+            .ok_or_else(|| InfraError::LlmParse("空响应".into()))?;
+        let truncated = choice.finish_reason.as_deref() == Some("length");
         let usage = self.usage.map(|usage| LlmTokenUsage {
             input_tokens: Some(usage.prompt_tokens),
             output_tokens: Some(usage.completion_tokens),
@@ -136,7 +162,11 @@ impl OpenAIResponse {
                 .completion_tokens_details
                 .and_then(|details| details.reasoning_tokens),
         });
-        Ok(LlmCompletion { content, usage })
+        Ok(LlmCompletion {
+            content,
+            usage,
+            truncated,
+        })
     }
 }
 
@@ -303,6 +333,38 @@ mod tests {
     }
 
     #[test]
+    fn report_rejects_provider_truncation_and_reported_output_limit() {
+        let openai: OpenAIResponse = serde_json::from_str(
+            r#"{"choices":[{"message":{"content":"unfinished"},"finish_reason":"length"}]}"#,
+        )
+        .unwrap();
+        let anthropic: ClaudeResponse = serde_json::from_str(
+            r#"{"content":[{"text":"unfinished"}],"stop_reason":"max_tokens"}"#,
+        )
+        .unwrap();
+        let at_limit: OpenAIResponse = serde_json::from_str(
+            r#"{"choices":[{"message":{"content":"unfinished"}}],"usage":{"prompt_tokens":10,"completion_tokens":8192,"total_tokens":8202}}"#,
+        ).unwrap();
+        for completion in [
+            openai.into_completion().unwrap(),
+            anthropic.into_completion().unwrap(),
+            at_limit.into_completion().unwrap(),
+        ] {
+            assert!(matches!(
+                completion.clone().into_text(Some(8192)),
+                Err(InfraError::LlmParse(_))
+            ));
+            assert_eq!(completion.into_text(None).unwrap(), "unfinished");
+        }
+        assert_eq!(
+            LlmCompletion::text_only("complete".into())
+                .into_text(Some(8192))
+                .unwrap(),
+            "complete"
+        );
+    }
+
+    #[test]
     fn concurrent_appends_are_complete_json_lines_and_redacted() {
         let dir = tempfile::tempdir().unwrap();
         let path = Arc::new(dir.path().join("llm-usage.jsonl"));
@@ -312,6 +374,7 @@ mod tests {
                 std::thread::spawn(move || {
                     let completion = LlmCompletion {
                         content: "response-secret".to_string(),
+                        truncated: false,
                         usage: Some(LlmTokenUsage {
                             input_tokens: Some(10),
                             output_tokens: Some(2),

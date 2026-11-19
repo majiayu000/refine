@@ -48,11 +48,7 @@ fn extraction_retry_policy_with(mut get: impl FnMut(&str) -> Option<String>) -> 
         MIN_EXTRACTION_REQUEST_TIMEOUT_MILLIS,
         MAX_EXTRACTION_REQUEST_TIMEOUT_MILLIS,
     );
-    LlmRetryPolicy {
-        max_retries,
-        base_delay_secs,
-        request_timeout_millis,
-    }
+    LlmRetryPolicy::new(max_retries, base_delay_secs, request_timeout_millis)
 }
 
 fn parse_bounded_env<T>(raw: Option<String>, default: T, min: T, max: T) -> T
@@ -414,11 +410,7 @@ mod tests {
     }
 
     fn fast_retry_policy(max_attempts: usize, timeout_millis: u64) -> LlmRetryPolicy {
-        LlmRetryPolicy {
-            max_retries: max_attempts,
-            base_delay_secs: 0,
-            request_timeout_millis: timeout_millis,
-        }
+        LlmRetryPolicy::new(max_attempts, 0, timeout_millis)
     }
 
     const VALID_EXTRACTION: &str =

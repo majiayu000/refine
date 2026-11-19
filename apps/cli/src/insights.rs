@@ -26,6 +26,7 @@ use tokio::sync::Semaphore;
 
 const DEFAULT_LLM_CONCURRENCY: usize = 4;
 const FINAL_REPORT_REQUEST_TIMEOUT_MILLIS: u64 = 300_000;
+const FINAL_REPORT_MAX_OUTPUT_TOKENS: u64 = 8_192;
 const INSIGHTS_PROMPT_IDENTITY: &str = "insights-v2:route-v4-attribution:full-report-v8";
 const FINAL_ROUTE_CONTEXT_CHARS: usize = 24_000;
 
@@ -126,6 +127,7 @@ fn parse_llm_concurrency(raw: &str) -> Result<usize> {
 fn final_report_retry_policy() -> LlmRetryPolicy {
     LlmRetryPolicy {
         request_timeout_millis: FINAL_REPORT_REQUEST_TIMEOUT_MILLIS,
+        max_output_tokens: Some(FINAL_REPORT_MAX_OUTPUT_TOKENS),
         ..LlmRetryPolicy::default()
     }
 }
@@ -771,6 +773,7 @@ mod tests {
     fn final_report_allows_slow_large_synthesis_requests() {
         let policy = final_report_retry_policy();
         assert_eq!(policy.request_timeout_millis, 300_000);
+        assert_eq!(policy.max_output_tokens, Some(8_192));
         assert_eq!(
             policy.request_timeout_millis,
             FINAL_REPORT_REQUEST_TIMEOUT_MILLIS

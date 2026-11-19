@@ -23,6 +23,7 @@ pub trait LlmClient: Send + Sync {
         &self,
         prompt: &str,
         system: Option<&str>,
+        _max_output_tokens: u64,
     ) -> InfraResult<LlmCompletion> {
         self.complete(prompt, system)
             .await
@@ -143,10 +144,11 @@ impl ClaudeClient {
         &self,
         prompt: &str,
         system: Option<&str>,
+        max_output_tokens: u64,
     ) -> InfraResult<LlmCompletion> {
         let mut body = serde_json::json!({
             "model": self.model,
-            "max_tokens": PROVIDER_MAX_OUTPUT_TOKENS,
+            "max_tokens": max_output_tokens,
             "messages": [{"role": "user", "content": prompt}]
         });
 
@@ -191,7 +193,7 @@ impl LlmClient for ClaudeClient {
     }
 
     async fn complete(&self, prompt: &str, system: Option<&str>) -> InfraResult<String> {
-        self.request_completion(prompt, system)
+        self.request_completion(prompt, system, PROVIDER_MAX_OUTPUT_TOKENS)
             .await
             .map(|completion| completion.content)
     }
@@ -200,8 +202,10 @@ impl LlmClient for ClaudeClient {
         &self,
         prompt: &str,
         system: Option<&str>,
+        max_output_tokens: u64,
     ) -> InfraResult<LlmCompletion> {
-        self.request_completion(prompt, system).await
+        self.request_completion(prompt, system, max_output_tokens)
+            .await
     }
 
     fn usage_ledger_path(&self) -> InfraResult<Option<PathBuf>> {
@@ -246,6 +250,7 @@ impl OpenAIClient {
         &self,
         prompt: &str,
         system: Option<&str>,
+        max_output_tokens: u64,
     ) -> InfraResult<LlmCompletion> {
         let mut messages = Vec::new();
 
@@ -257,7 +262,7 @@ impl OpenAIClient {
         let body = serde_json::json!({
             "model": self.model,
             "messages": messages,
-            "max_tokens": PROVIDER_MAX_OUTPUT_TOKENS
+            "max_tokens": max_output_tokens
         });
 
         let resp = self
@@ -296,7 +301,7 @@ impl LlmClient for OpenAIClient {
     }
 
     async fn complete(&self, prompt: &str, system: Option<&str>) -> InfraResult<String> {
-        self.request_completion(prompt, system)
+        self.request_completion(prompt, system, PROVIDER_MAX_OUTPUT_TOKENS)
             .await
             .map(|completion| completion.content)
     }
@@ -305,8 +310,10 @@ impl LlmClient for OpenAIClient {
         &self,
         prompt: &str,
         system: Option<&str>,
+        max_output_tokens: u64,
     ) -> InfraResult<LlmCompletion> {
-        self.request_completion(prompt, system).await
+        self.request_completion(prompt, system, max_output_tokens)
+            .await
     }
 
     fn usage_ledger_path(&self) -> InfraResult<Option<PathBuf>> {
