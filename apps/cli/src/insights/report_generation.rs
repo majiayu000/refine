@@ -1,12 +1,12 @@
 use anyhow::{ensure, Context, Result};
 use chrono::{DateTime, Local, Utc};
 use refine_core::infra::{llm_with_retry_policy_for, LlmClient, LlmRetryPolicy};
-use refine_core::knowledge::ObservationDocumentMeta;
+use refine_core::knowledge::{DocumentId, DocumentRepository, ObservationDocumentMeta};
 use refine_core::session::{
-    build_growth_prompt, ReportGuidance, SessionAttribution, SessionCohortCluster,
-    INSIGHTS_SYSTEM_PROMPT,
+    build_growth_prompt, load_remem_document_content, remem_snapshot_hash, ReportGuidance,
+    SessionAttribution, SessionCohortCluster, INSIGHTS_SYSTEM_PROMPT,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 const FINAL_REPORT_REQUEST_TIMEOUT_MILLIS: u64 = 300_000;
@@ -20,7 +20,7 @@ pub(super) fn progress_context(
     documents: &[ObservationDocumentMeta],
     attributions: &HashMap<String, SessionAttribution>,
     cutoff: DateTime<Utc>,
-) -> String {
+) -> (String, Vec<(String, String)>) {
     let cluster = &cohort.cluster;
     let captured: HashMap<_, _> = documents
         .iter()
@@ -57,6 +57,7 @@ pub(super) fn progress_context(
     }
     recent.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
     let mut context = String::new();
+    let mut source_checks = Vec::new();
     for (rank, (name, _)) in cluster
         .global_stats
         .project_ranking
@@ -69,15 +70,23 @@ pub(super) fn progress_context(
         };
         if rank < 3 {
             context.push_str(&format!("### {name}\n"));
+            let mut check_added = false;
             for (date, id, _, item, attribution) in
                 recent.iter().filter(|row| row.2 == name).take(8)
             {
                 let mut remaining = 420;
                 let mut entries = String::new();
-                for entry in attribution.weekly_excerpt(item) {
+                for (entry, missing_reference) in attribution.weekly_excerpt(item) {
                     let size = entry.chars().count() + 3;
                     if size <= remaining {
-                        entries.push_str(&format!("  - {entry}\n"));
+                        if missing_reference && !check_added {
+                            let line = format!("  - 未绑定原话的会话摘要 [文档 {id}] {entry}\n");
+                            entries.push_str(&line);
+                            source_checks.push((id.to_string(), line));
+                            check_added = true;
+                        } else {
+                            entries.push_str(&format!("  - {entry}\n"));
+                        }
                         remaining -= size;
                     }
                 }
@@ -113,10 +122,75 @@ pub(super) fn progress_context(
         }
     }
     if context.is_empty() {
-        context
+        (context, source_checks)
     } else {
-        format!("## 会话进展摘录（重点项目按末条消息取近期会话，其余项目抽样）\n{context}")
+        (
+            format!("## 会话进展摘录（重点项目按末条消息取近期会话，其余项目抽样）\n{context}"),
+            source_checks,
+        )
     }
+}
+
+/// Re-read at most one unlinked progress excerpt per main project from the
+/// exact stored Remem snapshot. Use matching text, without deriving a fact
+/// from the similarity score or reusing the projection's numbers.
+pub(super) async fn hydrate_progress(
+    mut context: String,
+    checks: Vec<(String, String)>,
+    store: &dyn DocumentRepository,
+) -> Result<String> {
+    for (id, line) in checks {
+        let Some(document) = store.find_by_id(&DocumentId::from(id.as_str())).await? else {
+            continue;
+        };
+        let Some(version) = document.source_version() else {
+            continue;
+        };
+        let Ok(hash) = remem_snapshot_hash(version) else {
+            continue;
+        };
+        let url = document.url().to_owned();
+        let hash = hash.to_owned();
+        let source =
+            tokio::task::spawn_blocking(move || load_remem_document_content(&url, &hash)).await?;
+        let quote = match source {
+            Ok(text) => {
+                matching_source_line(&text, line.split_once("进展记录：").map_or("", |(_, t)| t))
+            }
+            Err(error) => {
+                tracing::warn!(document = %id, %error, "weekly evidence source unavailable");
+                None
+            }
+        };
+        if let Some(quote) = quote {
+            context = context.replacen(
+                &line,
+                &format!("  - 原会话已回读 [文档 {id}]：{quote}\n"),
+                1,
+            );
+        }
+    }
+    Ok(context)
+}
+
+fn matching_source_line(source: &str, query: &str) -> Option<String> {
+    fn pairs(text: &str) -> HashSet<(char, char)> {
+        let mut letters = text.chars().filter(|c| c.is_alphanumeric());
+        let mut previous = letters.next();
+        letters
+            .filter_map(|c| previous.replace(c).map(|p| (p, c)))
+            .collect()
+    }
+    let query = query.split_once(']').map_or(query, |(_, entry)| entry);
+    let query = pairs(query);
+    source
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.chars().count() <= 420)
+        .map(|line| (pairs(line).intersection(&query).count(), line))
+        .filter(|(score, _)| *score >= 6)
+        .max_by_key(|(score, _)| *score)
+        .map(|(_, line)| line.to_owned())
 }
 
 fn final_report_retry_policy() -> LlmRetryPolicy {
@@ -266,7 +340,7 @@ async fn review_report(
     let focus = if growth {
         "这次只核对 L4 成长处方。逐段查找对用户的行动、未行动或事前安排的断言。没有用户原话支持时，删去这些断言并保留可见结果。特别检查 AI 协作改进，该节只写下一次如何委托、执行、交付。删去该节所有本期起点事实、事后归因及因果推断，保留下次的具体步骤和完成凭证。核对数量口径，有包含关系的分项不得直接相加。"
     } else {
-        "这次只核对本期变化和 L1–L3。逐个比对草稿已写到的重点项目与近期会话摘录。若草稿漏写同一事项后来撤回的提案、改回的规则或带版本与分项结果的实测，补到对应段落，避免用较早讨论替代后来结果。只补有证据的转述并保留来源。分项与标题总数不一致时，只写可核对的分项，不沿用标题总数。保留认知演进中的各个独立维度。验收对象不同的案例只作本期或前期独立观察，不能作为有效的跨期对照。"
+        "这次只核对本期变化和 L1–L3。逐个比对草稿已写到的重点项目与近期会话摘录。若草稿漏写同一事项后来撤回的提案、改回的规则或带版本与分项结果的实测，补到对应段落。原会话已回读的摘录优先于摘要，没有总数就保留分项。只在原话可见时用引号表示用户逐字发言。归因限定到具体案例，证据不支持时不写用户介入都发生在事后。保留认知演进中的各个独立维度。验收对象不同的案例只作本期或前期独立观察。"
     };
     let prompt = format!(
         r#"校核周报定稿，只返回需要改动的段落。重点逐一核对：
@@ -385,11 +459,22 @@ mod tests {
         .unwrap();
         let cohort = cluster_session_observations(&items, &sources);
         let dates = HashMap::from([("doc-0".into(), evidence)]);
-        let context = progress_context(&cohort, &docs, &dates, base + chrono::Duration::hours(13));
+        let (context, _) =
+            progress_context(&cohort, &docs, &dates, base + chrono::Duration::hours(13));
         assert!(context.contains("有用户参与的决策摘录：用户说明约束后撤回"));
         assert!(context.contains("同会话相邻决策摘录：早期提案"));
         assert!(context.contains("进展记录：结果 9"));
         assert!(!context.contains("结果 1\n"));
+    }
+
+    #[test]
+    fn matches_original_result_without_inheriting_the_summary_total() {
+        let summary = "[主体: 主体不明] 完成真机 33 项清单走查：过 29、不过 1、跳过 2";
+        let source = "Assistant: 开始按清单走查。\n**真机走查：过 29、不过 1、跳过 2、没验 0**";
+        assert_eq!(
+            matching_source_line(source, summary).as_deref(),
+            Some("**真机走查：过 29、不过 1、跳过 2、没验 0**")
+        );
     }
 
     #[test]

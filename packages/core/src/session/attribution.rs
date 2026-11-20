@@ -253,9 +253,11 @@ impl SessionAttribution {
 
     /// Preserve decisions with a participant reply alongside end-of-session
     /// outcomes. The inputs are labelled summary entries, not raw quotes.
-    pub fn weekly_excerpt(&self, item: &Item) -> Vec<String> {
+    pub fn weekly_excerpt(&self, item: &Item) -> Vec<(String, bool)> {
         let mut evidence = Vec::new();
-        if self.observations.get(item.id().as_str()) == Some(&ObservationFacets::All) {
+        let is_projection =
+            self.observations.get(item.id().as_str()) == Some(&ObservationFacets::All);
+        if is_projection {
             let decisions = extract_section_items(item.content(), "决策");
             if let Some(index) = (0..decisions.len()).find(|index| {
                 self.citations
@@ -265,17 +267,28 @@ impl SessionAttribution {
                             && messages.iter().any(|m| m.role == Speaker::Agent)
                     })
             }) {
-                evidence.push(format!("有用户参与的决策摘录：{}", decisions[index]));
+                evidence.push((format!("有用户参与的决策摘录：{}", decisions[index]), false));
                 if index > 0 {
-                    evidence.push(format!("同会话相邻决策摘录：{}", decisions[index - 1]));
+                    evidence.push((
+                        format!("同会话相邻决策摘录：{}", decisions[index - 1]),
+                        false,
+                    ));
                 }
             }
         }
         evidence.extend(
             extract_section_items(item.content(), "进展")
                 .into_iter()
+                .enumerate()
                 .rev()
-                .map(|entry| format!("进展记录：{entry}")),
+                .map(|(index, entry)| {
+                    let missing_reference = !is_projection
+                        || !self
+                            .citations
+                            .get(&("project_progress".into(), index))
+                            .is_some_and(|messages| !messages.is_empty());
+                    (format!("进展记录：{entry}"), missing_reference)
+                }),
         );
         evidence
     }

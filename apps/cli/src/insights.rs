@@ -27,7 +27,7 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 
 const DEFAULT_LLM_CONCURRENCY: usize = 4;
-const INSIGHTS_PROMPT_IDENTITY: &str = "insights-v2:route-v8-progress:automatic-review-v19";
+const INSIGHTS_PROMPT_IDENTITY: &str = "insights-v2:route-v8-progress:automatic-review-v20";
 const FINAL_ROUTE_CONTEXT_CHARS: usize = 24_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -462,12 +462,17 @@ pub async fn handle_insights(
     );
 
     // Step 4: 合并 + 最终报告
-    let progress = report_generation::progress_context(
+    let (progress, source_checks) = report_generation::progress_context(
         &current_cohort,
         &snapshot.documents,
         &attributions,
         cutoff,
     );
+    let progress = if options.all_snapshot {
+        progress
+    } else {
+        report_generation::hydrate_progress(progress, source_checks, doc_store.as_ref()).await?
+    };
     let analyses = merge_route_results_with_budget(
         &checkpoint.route_results,
         FINAL_ROUTE_CONTEXT_CHARS.saturating_sub(progress.chars().count()),
