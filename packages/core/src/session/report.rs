@@ -6,7 +6,7 @@ use super::attribution::ATTRIBUTION_RULES;
 use super::clustering::{DataQualityStats, GlobalStats};
 use serde::{Deserialize, Serialize};
 
-const MAX_FINAL_CONTEXT: usize = 30_000;
+const MAX_FINAL_CONTEXT: usize = 36_000;
 const ROUTE_TRUNCATION_MARKER: &str = "\n... (route 按公平预算截断)";
 const SECTION_TRUNCATION_MARKER: &str = "\n... (section 按总预算截断)";
 
@@ -243,13 +243,13 @@ pub fn build_final_prompt_with_delta_and_budget(
 
 {GROWTH_HEADING}
 ### 你做得好的地方
-用具体选择、核验动作和结果说明值得保留的做法。
+挑一至两项值得保留的做法。每项回指本期一个有证据的选择，展开当时的取舍、核验动作和实际结果。说明换到另一类情境时还能否沿用。
 ### 阻力热点
-指出最值得提前介入的一处及其触发条件。
+从 L3 挑一至两处最值得提前介入的阻力，写清它在这次为什么漏过去，最早能在哪一步看见信号，以及谁负责处理。
 ### 技能路线图
-从已有案例写一至两条可练习的进阶能力，说明练习任务与完成判据。
+沿本周案例写一至三条进阶路线。分别说明已经做到哪一步、目前卡在哪、选哪件手上的任务练习、到什么表现才算掌握。证据充足时写出能区分两个结果的具体练法。
 ### AI 协作改进
-写清你拍板的边界、Agent 能独立做的核验、交付要带回的证据。
+选本周一件真实的协作任务，按开始、执行、交付写清你何时拍板、Agent 能独立推进的核验、需要带回的证据。给一句下次能原样使用的委托指令。
 ### 下一步行动
 按影响、成本和已有证据排序，给最多 3 项现在可做的行动。每项写清对应哪个案例或根因、在什么任务中改变什么、用什么结果判断有效。至少一项落在取舍或协作方式；项目修复要说明如何验证复发减少。证据只支持继续观察时，明确所需证据。{experiment_section}"#,
         )
@@ -261,7 +261,7 @@ pub fn build_final_prompt_with_delta_and_budget(
     let render = |delta: &str, coverage: &str, stats: &str, analysis: &str| {
         format!(
             r#"以下是对一位开发者 {sessions} 个 AI 编程会话的多维度分析结果。
-请综合所有分析，生成一份聚焦认知升级的周报。不要恭维，不要评定能力段位或给出专家占比。
+请综合所有分析，生成一份聚焦认知升级的长篇周报。先找出能贯穿项目、判断、阻力和处方的核心案例。正常有多个可核对案例和成长处方时，正文可约 8,500 至 10,000 个可见字符，统计和清单另计。主体篇幅放在 L1 和 L4 的案例细节。证据稀薄时缩短或留待核对。避免泛泛夸奖、能力段位和专家占比。
 
 ## Delta-first contract
 报告开头必须先写新增、消失、反转和证据缺口；只有完成变化解释后，才写稳定基线。
@@ -294,7 +294,7 @@ pub fn build_final_prompt_with_delta_and_budget(
 依次写新增、消失、反转和证据缺口，解释实际发生的变化。项目标签变动使用确定性摘要，避免推算新的项目总量。没有时序证据或覆盖不可比时写“趋势不可判定”。采集不完整时照写“采集不完整”。
 
 ## L1 项目事实
-按有真实进展的重点项目分段。每段交代实际任务、用户作出的判断、Agent 的执行、产物或核验结果和仍缺的证据。优先引用输入提供的项目名、原话、版本、PR 或测试结果。没有原话时用转述。把临时目录、批量实验标识和真实项目区分开，项目标签数只使用确定性清单提供的统计。
+以小标题分出两至三条有充分事实的重点主线，按实际任务进展展开成完整段落。先写当时的问题和可选方案，再写是谁作了选择、哪项证据或反馈让做法改变、改动如何落地，以及最后核验到了哪一步。重要案例给出足以找到记录的文件、版本、PR、实际观察或动作顺序。其余有实质进展的项目按相关主题归并，保留决定及证据缺口，没有原话用转述。把临时目录、批量实验标识和真实项目区分开，项目标签数只使用确定性清单提供的统计。
 
 ## L2 技术决策与模式
 把跨项目反复出现的决策连起来。每个模式列出至少两个独立案例和结果，解释解决了什么、取舍的代价、适用边界；单例保留为项目观察。只把明示或明确接受的判断归给用户。若证据足够，补一个技术雷达，写清工具或方案是在稳定使用、试用、评估还是暂缓，并附真实使用或决策证据。
@@ -327,11 +327,11 @@ pub fn build_final_prompt_with_delta_and_budget(
     let delta_budget = remaining / 5;
     let coverage_budget = remaining / 10;
     let stats_budget = remaining / 8;
-    let analysis_budget = remaining.saturating_sub(delta_budget + coverage_budget + stats_budget);
     let delta = truncate_component(delta_raw, delta_budget);
     let coverage = truncate_component(coverage_raw, coverage_budget);
     let stats = truncate_component(&stats_summary, stats_budget);
-    let analysis = truncate_component(combined_analysis, analysis_budget);
+    let metadata_chars = delta.chars().count() + coverage.chars().count() + stats.chars().count();
+    let analysis = truncate_component(combined_analysis, remaining.saturating_sub(metadata_chars));
     let prompt = render(&delta, &coverage, &stats, &analysis);
     truncate_component(&prompt, max_chars)
 }
@@ -712,6 +712,9 @@ mod tests {
         assert!(prompt.contains("旧规则、触发证据、新规则和采纳主体"));
         assert!(prompt.contains("两处有相似做法或同一短语，只写平行案例"));
         assert!(prompt.contains("没有可核实的同类对照时写清缺哪一侧"));
+        assert!(prompt.contains("主体篇幅放在 L1 和 L4 的案例细节"));
+        assert!(prompt.contains("哪项证据或反馈让做法改变"));
+        assert!(prompt.contains("选哪件手上的任务练习"));
         // Prior-period friction is absent from the LLM input, so do not ask
         // it to invent a longitudinal comparison of corrections.
         assert!(!prompt.contains("## 重复纠正与返工"));

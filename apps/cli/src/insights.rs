@@ -27,7 +27,7 @@ use tokio::sync::Semaphore;
 const DEFAULT_LLM_CONCURRENCY: usize = 4;
 const FINAL_REPORT_REQUEST_TIMEOUT_MILLIS: u64 = 300_000;
 const FINAL_REPORT_MAX_OUTPUT_TOKENS: u64 = 8_192;
-const INSIGHTS_PROMPT_IDENTITY: &str = "insights-v2:route-v7-attribution:longitudinal-report-v10";
+const INSIGHTS_PROMPT_IDENTITY: &str = "insights-v2:route-v7-attribution:expanded-report-v11";
 const FINAL_ROUTE_CONTEXT_CHARS: usize = 24_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
