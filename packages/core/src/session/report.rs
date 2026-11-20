@@ -218,42 +218,7 @@ pub fn build_final_prompt_with_delta_and_budget(
         .map(|note| note.summary)
         .unwrap_or("未提供覆盖说明。");
 
-    let experiment_section = if guidance == ReportGuidance::ProposeExperiment {
-        r#"
-
-### 本周认知假设
-只写一个可在下一周的同类真实任务中用行为和结果检验的假设。格式:
-- **假设**: 一句话，可被证伪
-- **证据**: 至少 2 条可归到你的本期观测，写清各自的判断、结果和 [主体] 标签。仅在证据提供逐字原话时直接引用。会话数、协作模式比例和 Agent 失误不能佐证你的判断习惯。证据不足时，只提出待验证问题
-- **反例条件**: 下周看到什么就说明假设不成立
-
-### 本周实验
-只写一个未来 7 天内可做的小行为实验。实验的做法和结果应能直接检验上面这条假设。格式:
-- **做法**: 一句话、60 字以内，写清在什么情境下做什么（会每天显示在终端）
-- **观察信号**: 记录用户做了什么、首版交付是否达到约定、后来有没有重复纠正。缺少可判定的任务结果时保留未知
-- **检测信号**: `一个短语`——实验中约定使用的固定短语，用于定位可能相关的原始会话"#
-    } else {
-        ""
-    };
-    let prescription_section = if guidance == ReportGuidance::Omit {
-        String::new()
-    } else {
-        format!(
-            r#"
-
-{GROWTH_HEADING}
-### 你做得好的地方
-挑一至两项值得保留的做法。每项回指本期一个有证据的选择，展开当时的取舍、核验动作和实际结果。说明换到另一类情境时还能否沿用。
-### 阻力热点
-从 L3 挑一至两处最值得提前介入的阻力，写清它在这次为什么漏过去，最早能在哪一步看见信号，以及谁负责处理。
-### 技能路线图
-沿本周案例写一至三条进阶路线。分别说明已经做到哪一步、目前卡在哪、选哪件手上的任务练习、到什么表现才算掌握。证据充足时写出能区分两个结果的具体练法。
-### AI 协作改进
-选本周一件真实的协作任务，按开始、执行、交付写清你何时拍板、Agent 能独立推进的核验、需要带回的证据。给一句下次能原样使用的委托指令。
-### 下一步行动
-按影响、成本和已有证据排序，给最多 3 项现在可做的行动。每项写清对应哪个案例或根因、在什么任务中改变什么、用什么结果判断有效。至少一项落在取舍或协作方式；项目修复要说明如何验证复发减少。证据只支持继续观察时，明确所需证据。{experiment_section}"#,
-        )
-    };
+    let prescription_section = growth_outline(guidance);
     let attribution_rules = ATTRIBUTION_RULES;
     let delta_raw = delta_summary
         .unwrap_or("未提供可比较的前一等长窗口。本报告是显式全历史 snapshot，不输出跨期变化。");
@@ -261,7 +226,7 @@ pub fn build_final_prompt_with_delta_and_budget(
     let render = |delta: &str, coverage: &str, stats: &str, analysis: &str| {
         format!(
             r#"以下是对一位开发者 {sessions} 个 AI 编程会话的多维度分析结果。
-请综合所有分析，生成一份聚焦认知升级的长篇周报。先找出能贯穿项目、判断、阻力和处方的核心案例。正常有多个可核对案例和成长处方时，正文可约 8,500 至 10,000 个可见字符，统计和清单另计。主体篇幅放在 L1 和 L4 的案例细节。证据稀薄时缩短或留待核对。避免泛泛夸奖、能力段位和专家占比。
+请综合所有分析，生成一份聚焦认知升级的长篇周报。先找出能贯穿项目、判断、阻力和处方的核心案例。将叙事篇幅放在 L1 的案例细节。证据充分时，L1 约 3,000 至 3,600 个可见字符，统计和清单另计。证据稀薄时缩短或留待核对。避免泛泛夸奖、能力段位和专家占比。
 
 ## Delta-first contract
 报告开头必须先写新增、消失、反转和证据缺口；只有完成变化解释后，才写稳定基线。
@@ -294,7 +259,7 @@ pub fn build_final_prompt_with_delta_and_budget(
 依次写新增、消失、反转和证据缺口，解释实际发生的变化。项目标签变动使用确定性摘要，避免推算新的项目总量。没有时序证据或覆盖不可比时写“趋势不可判定”。采集不完整时照写“采集不完整”。
 
 ## L1 项目事实
-以小标题分出两至三条有充分事实的重点主线，按实际任务进展展开成完整段落。先写当时的问题和可选方案，再写是谁作了选择、哪项证据或反馈让做法改变、改动如何落地，以及最后核验到了哪一步。重要案例给出足以找到记录的文件、版本、PR、实际观察或动作顺序。其余有实质进展的项目按相关主题归并，保留决定及证据缺口，没有原话用转述。把临时目录、批量实验标识和真实项目区分开，项目标签数只使用确定性清单提供的统计。
+以小标题分出两至三条有充分事实的重点主线。主线各写三至五个有内容的短段，并以实际进展为顺序。先写当时的问题和可选方案，再写是谁作了选择、哪项证据或反馈让做法改变、改动如何落地，以及最后核验到了哪一步。重要案例给出足以找到记录的文件、版本、PR、实际观察或动作顺序。其余有实质进展的项目按相关主题归并，保留决定及证据缺口，没有原话用转述。把临时目录、批量实验标识和真实项目区分开，项目标签数只使用确定性清单提供的统计。
 
 ## L2 技术决策与模式
 把跨项目反复出现的决策连起来。每个模式列出至少两个独立案例和结果，解释解决了什么、取舍的代价、适用边界；单例保留为项目观察。只把明示或明确接受的判断归给用户。若证据足够，补一个技术雷达，写清工具或方案是在稳定使用、试用、评估还是暂缓，并附真实使用或决策证据。
@@ -334,6 +299,69 @@ pub fn build_final_prompt_with_delta_and_budget(
     let analysis = truncate_component(combined_analysis, remaining.saturating_sub(metadata_chars));
     let prompt = render(&delta, &coverage, &stats, &analysis);
     truncate_component(&prompt, max_chars)
+}
+
+fn growth_outline(guidance: ReportGuidance) -> String {
+    let experiment_section = if guidance == ReportGuidance::ProposeExperiment {
+        r#"
+
+### 本周认知假设
+只写一个可在下一周的同类真实任务中用行为和结果检验的假设。格式:
+- **假设**: 一句话，可被证伪
+- **证据**: 至少 2 条可归到你的本期观测，写清各自的判断、结果和 [主体] 标签。仅在证据提供逐字原话时直接引用。会话数、协作模式比例和 Agent 失误不能佐证你的判断习惯。证据不足时，只提出待验证问题
+- **反例条件**: 下周看到什么就说明假设不成立
+
+### 本周实验
+只写一个未来 7 天内可做的小行为实验。实验的做法和结果应能直接检验上面这条假设。格式:
+- **做法**: 一句话、60 字以内，写清在什么情境下做什么（会每天显示在终端）
+- **观察信号**: 记录用户做了什么、首版交付是否达到约定、后来有没有重复纠正。缺少可判定的任务结果时保留未知
+- **检测信号**: `一个短语`——实验中约定使用的固定短语，用于定位可能相关的原始会话"#
+    } else {
+        ""
+    };
+    if guidance == ReportGuidance::Omit {
+        String::new()
+    } else {
+        format!(
+            r#"
+
+{GROWTH_HEADING}
+### 你做得好的地方
+挑一至两项值得保留的做法。每项回指本期一个有证据的选择，展开当时的取舍、核验动作和实际结果。说明换到另一类情境时还能否沿用。
+### 阻力热点
+从 L3 挑一至两处最值得提前介入的阻力，写清它在这次为什么漏过去，最早能在哪一步看见信号，以及谁负责处理。
+### 技能路线图
+沿本周案例写一至三条进阶路线。分别说明已经做到哪一步、目前卡在哪、选哪件手上的任务练习、到什么表现才算掌握。证据充足时写出能区分两个结果的具体练法。
+### AI 协作改进
+选本周一件真实的协作任务，按开始、执行、交付写清你何时拍板、Agent 能独立推进的核验、需要带回的证据。给一句下次能原样使用的委托指令。
+### 下一步行动
+按影响、成本和已有证据排序，给最多 3 项现在可做的行动。每项写清对应哪个案例或根因、在什么任务中改变什么、用什么结果判断有效。至少一项落在取舍或协作方式；项目修复要说明如何验证复发减少。证据只支持继续观察时，明确所需证据。{experiment_section}"#,
+        )
+    }
+}
+
+/// Request the detailed prescription after the week's case facts are available.
+pub fn build_growth_prompt(report: &str, analysis: &str, guidance: ReportGuidance) -> String {
+    let outline = growth_outline(guidance);
+    let body = truncate_component(report, 12_000);
+    let evidence = truncate_component(analysis, 18_000);
+    format!(
+        r#"为这份认知周报续写成长处方。正文从 {GROWTH_HEADING} 开始，按下列五个小节写，之后按要求保留实验部分。
+选择已在前面展开的关键案例。写到读者拿同一项任务就能练，知道什么时候该停、谁来核对、练完留什么证据。
+有充分案例时，成长处方约 2,800 至 3,400 个可见字符。用二至三条具体技能路线贯穿全文，每条用短段写明本周做到了什么、同一办法在哪些条件下失效、下一次的练习任务、起点和完成判据。用“案例—判断—练习”的对应关系保持细节。
+把处方写成可试的行动。结论、实际执行和未验证效果分别表述。不能从结果偏离推断用户事前没说明，也不能把 Agent 提议或自述续写为用户确认。技能阶段和跨期效果以可核对的事实为准。
+{ATTRIBUTION_RULES}
+
+## 周报已写出的案例与判断
+{body}
+
+## 分析证据
+{evidence}
+
+## 输出
+只写成长处方，不重写前文。如未要求新实验，就不新增认知假设和实验，也不改写上期实验。
+{outline}"#,
+    )
 }
 
 fn truncate_component(text: &str, max_chars: usize) -> String {
@@ -596,6 +624,20 @@ mod tests {
     }
 
     #[test]
+    fn growth_prompt_uses_main_report_and_preserves_experiment_scope() {
+        let growth = build_growth_prompt("实际终端测试", "来源证据", ReportGuidance::Actions);
+        assert!(growth.contains("实际终端测试") && growth.contains("来源证据"));
+        assert!(growth.contains(GROWTH_HEADING) && growth.contains("### 技能路线图"));
+        assert!(!growth.contains(CARD_START) && !growth.contains(EXPERIMENT_START));
+        let due = build_growth_prompt(
+            "实际终端测试",
+            "来源证据",
+            ReportGuidance::ProposeExperiment,
+        );
+        assert!(due.contains(CARD_START) && due.contains(EXPERIMENT_START));
+    }
+
+    #[test]
     fn experiment_review_is_inserted_under_growth_and_before_new_actions() {
         let report = "## L3 阻力与根因\n\n根因\n\n## L4 成长处方\n\n### 下一步行动\n行动";
         let review = "### 上期实验复查\n\n观察中，原实验继续保留。";
@@ -712,7 +754,7 @@ mod tests {
         assert!(prompt.contains("旧规则、触发证据、新规则和采纳主体"));
         assert!(prompt.contains("两处有相似做法或同一短语，只写平行案例"));
         assert!(prompt.contains("没有可核实的同类对照时写清缺哪一侧"));
-        assert!(prompt.contains("主体篇幅放在 L1 和 L4 的案例细节"));
+        assert!(prompt.contains("L1 约 3,000 至 3,600 个可见字符"));
         assert!(prompt.contains("哪项证据或反馈让做法改变"));
         assert!(prompt.contains("选哪件手上的任务练习"));
         // Prior-period friction is absent from the LLM input, so do not ask

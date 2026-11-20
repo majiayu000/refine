@@ -55,10 +55,10 @@ pub use remem_archive::{
 };
 pub use report::{
     attach_experiment_review, build_final_prompt, build_final_prompt_with_delta,
-    build_final_prompt_with_delta_and_budget, experiment_card_action, experiment_card_signal,
-    extract_experiment_card, format_data_quality_stats, merge_route_results,
-    merge_route_results_with_budget, CoverageNote, ReportGuidance, RouteResult,
-    EXPERIMENT_CARD_URL, INSIGHTS_SYSTEM_PROMPT, ROUTE_SYSTEM_PROMPT,
+    build_final_prompt_with_delta_and_budget, build_growth_prompt, experiment_card_action,
+    experiment_card_signal, extract_experiment_card, format_data_quality_stats,
+    merge_route_results, merge_route_results_with_budget, CoverageNote, ReportGuidance,
+    RouteResult, EXPERIMENT_CARD_URL, INSIGHTS_SYSTEM_PROMPT, ROUTE_SYSTEM_PROMPT,
 };
 pub use source_cohort::{
     cluster_session_observation_windows, cluster_session_observations,

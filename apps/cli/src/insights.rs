@@ -1,4 +1,6 @@
-//! insights v2 — 两级分析：本地聚类 + 10 路 LLM 并发
+//! insights v2 — 本地聚类、并发分析与报告生成
+
+mod report_generation;
 
 use crate::insights_checkpoint::{DatasetSignature, InsightsCheckpoint, CHECKPOINT_VERSION};
 use crate::insights_coverage::{assess_coverage, CoverageAssessment, IngestRunStatus};
@@ -18,16 +20,14 @@ use refine_core::session::{
     experiment_card_signal, extract_experiment_card, format_data_quality_stats,
     merge_route_results_with_budget, plan_routes, CognitiveComparison, CoverageNote,
     DataQualityStats, ReportGuidance, RouteResult, SessionAttribution, EXPERIMENT_CARD_URL,
-    INSIGHTS_SYSTEM_PROMPT, ROUTE_SYSTEM_PROMPT,
+    ROUTE_SYSTEM_PROMPT,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 
 const DEFAULT_LLM_CONCURRENCY: usize = 4;
-const FINAL_REPORT_REQUEST_TIMEOUT_MILLIS: u64 = 300_000;
-const FINAL_REPORT_MAX_OUTPUT_TOKENS: u64 = 8_192;
-const INSIGHTS_PROMPT_IDENTITY: &str = "insights-v2:route-v7-attribution:expanded-report-v11";
+const INSIGHTS_PROMPT_IDENTITY: &str = "insights-v2:route-v7-attribution:case-and-growth-v12";
 const FINAL_ROUTE_CONTEXT_CHARS: usize = 24_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,14 +122,6 @@ fn parse_llm_concurrency(raw: &str) -> Result<usize> {
         .ok()
         .filter(|value| *value > 0)
         .ok_or_else(|| anyhow::anyhow!("REFINE_INSIGHTS_CONCURRENCY must be a positive integer"))
-}
-
-fn final_report_retry_policy() -> LlmRetryPolicy {
-    LlmRetryPolicy {
-        request_timeout_millis: FINAL_REPORT_REQUEST_TIMEOUT_MILLIS,
-        max_output_tokens: Some(FINAL_REPORT_MAX_OUTPUT_TOKENS),
-        ..LlmRetryPolicy::default()
-    }
 }
 
 async fn persist_report(
@@ -495,30 +487,9 @@ pub async fn handle_insights(
             summary: &coverage.summary,
             trend_comparable: coverage.trend_comparable,
         }),
-        guidance,
+        ReportGuidance::Omit,
     );
-
-    let report = llm_with_retry_policy_for(
-        &client,
-        "insights.final",
-        &final_prompt,
-        INSIGHTS_SYSTEM_PROMPT,
-        final_report_retry_policy(),
-        |attempt, max_retries, delay_secs, _err| {
-            eprintln!(
-                "    ⏳ 重试 ({}/{}) 等待 {}s...",
-                attempt, max_retries, delay_secs
-            );
-        },
-    )
-    .await
-    .map_err(|e| {
-        anyhow::anyhow!(
-            "最终报告生成失败: {}；10 路中间结果已保留，下次将直接重试合并",
-            e
-        )
-    })?;
-
+    let report = report_generation::generate(&client, &final_prompt, &combined, guidance).await?;
     let body = match experiment_review {
         Some(review) => attach_experiment_review(&report, &review),
         None => report.clone(),
@@ -773,19 +744,6 @@ mod tests {
     fn insights_default_concurrency_is_provider_friendly() {
         assert_eq!(super::DEFAULT_LLM_CONCURRENCY, 4);
     }
-    use super::{final_report_retry_policy, FINAL_REPORT_REQUEST_TIMEOUT_MILLIS};
-
-    #[test]
-    fn final_report_allows_slow_large_synthesis_requests() {
-        let policy = final_report_retry_policy();
-        assert_eq!(policy.request_timeout_millis, 300_000);
-        assert_eq!(policy.max_output_tokens, Some(8_192));
-        assert_eq!(
-            policy.request_timeout_millis,
-            FINAL_REPORT_REQUEST_TIMEOUT_MILLIS
-        );
-    }
-
     #[test]
     fn previous_only_window_persists_deterministic_inactivity() {
         assert_eq!(
