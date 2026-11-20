@@ -1,10 +1,46 @@
 use anyhow::{ensure, Context, Result};
 use refine_core::infra::{llm_with_retry_policy_for, LlmClient, LlmRetryPolicy};
-use refine_core::session::{build_growth_prompt, ReportGuidance, INSIGHTS_SYSTEM_PROMPT};
+use refine_core::session::{
+    build_growth_prompt, ClusterResult, ReportGuidance, INSIGHTS_SYSTEM_PROMPT,
+};
 use std::sync::Arc;
 
 const FINAL_REPORT_REQUEST_TIMEOUT_MILLIS: u64 = 300_000;
 const FINAL_REPORT_MAX_OUTPUT_TOKENS: u64 = 8_192;
+
+pub(super) fn progress_context(cluster: &ClusterResult) -> String {
+    let mut context = String::new();
+    for (name, _) in cluster.global_stats.project_ranking.iter().take(10) {
+        let Some(project) = cluster.projects.get(name) else {
+            continue;
+        };
+        let mut project_context = String::new();
+        let mut remaining = 1_000;
+        for entry in project
+            .summary_excerpts
+            .iter()
+            .take(3)
+            .flat_map(|summary| summary.lines())
+            .filter_map(|line| line.strip_prefix("进展记录："))
+        {
+            let size = entry.chars().count() + 3;
+            if size <= remaining {
+                project_context.push_str("- ");
+                project_context.push_str(entry);
+                project_context.push('\n');
+                remaining -= size;
+            }
+        }
+        if !project_context.is_empty() {
+            context.push_str(&format!("### {name}\n{project_context}\n"));
+        }
+    }
+    if context.is_empty() {
+        context
+    } else {
+        format!("## 会话进展摘录（项目内抽样）\n{context}")
+    }
+}
 
 fn final_report_retry_policy() -> LlmRetryPolicy {
     LlmRetryPolicy {

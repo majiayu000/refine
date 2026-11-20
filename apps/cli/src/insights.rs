@@ -27,7 +27,7 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 
 const DEFAULT_LLM_CONCURRENCY: usize = 4;
-const INSIGHTS_PROMPT_IDENTITY: &str = "insights-v2:route-v8-progress:case-and-growth-v13";
+const INSIGHTS_PROMPT_IDENTITY: &str = "insights-v2:route-v8-progress:case-and-growth-v14";
 const FINAL_ROUTE_CONTEXT_CHARS: usize = 24_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -462,11 +462,13 @@ pub async fn handle_insights(
     );
 
     // Step 4: 合并 + 最终报告
-    let combined = merge_route_results_with_budget(
+    let progress = report_generation::progress_context(cluster_result);
+    let analyses = merge_route_results_with_budget(
         &checkpoint.route_results,
-        FINAL_ROUTE_CONTEXT_CHARS,
+        FINAL_ROUTE_CONTEXT_CHARS.saturating_sub(progress.chars().count()),
         rotation_seed(&quality.cohort_identity),
     );
+    let combined = format!("{progress}{analyses}");
     let (experiment_review, may_propose_experiment) =
         if options.with_prescription && !options.all_snapshot {
             review_experiment(doc_store.as_ref(), cutoff).await?
