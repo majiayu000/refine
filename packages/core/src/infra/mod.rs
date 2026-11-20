@@ -402,8 +402,8 @@ pub use contract::{
 };
 pub use db_migration::{migrate_stale_dbs, MigrationReport};
 pub use llm::{
-    build_llm_client_from_env, build_required_llm_client_from_env, ClaudeClient, LlmClient,
-    OpenAIClient,
+    build_llm_client_from_env, build_required_llm_client_from_env,
+    build_weekly_insights_llm_client_from_env, ClaudeClient, LlmClient, OpenAIClient,
 };
 pub use llm_budget::{LlmRunBudget, DEFAULT_LLM_MAX_ATTEMPTS, DEFAULT_LLM_MAX_TOKENS};
 pub use llm_command::CommandLlmClient;

@@ -85,7 +85,7 @@ pub fn format_global_stats(stats: &GlobalStats) -> String {
 
     out.push_str("\n认知水平分布: ");
     let mut levels: Vec<_> = stats.cognitive_levels.iter().collect();
-    levels.sort_by(|a, b| b.1.cmp(a.1));
+    levels.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
     let level_strs: Vec<String> = levels
         .iter()
         .map(|(k, v)| format!("{}({})", k, v))
@@ -94,7 +94,7 @@ pub fn format_global_stats(stats: &GlobalStats) -> String {
 
     out.push_str("\n协作模式分布: ");
     let mut modes: Vec<_> = stats.collaboration_modes.iter().collect();
-    modes.sort_by(|a, b| b.1.cmp(a.1));
+    modes.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
     let mode_strs: Vec<String> = modes.iter().map(|(k, v)| format!("{}({})", k, v)).collect();
     out.push_str(&mode_strs.join(", "));
 

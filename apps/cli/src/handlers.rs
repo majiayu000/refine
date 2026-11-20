@@ -77,7 +77,13 @@ pub async fn run(
             ingest_quarantined,
             ingest_incomplete,
         } => {
-            let llm_client = Some(build_llm_client_from_env()?);
+            let llm_client = if all {
+                build_llm_client_from_env()?
+            } else {
+                refine_core::infra::build_weekly_insights_llm_client_from_env().ok_or_else(|| {
+                    anyhow::anyhow!("未配置周报 LLM API Key，请设置 REFINE_ANTHROPIC_API_KEY、REFINE_OPENAI_API_KEY 或 BASE_API_KEY")
+                })?
+            };
             let item_store: Arc<dyn ItemRepository> = store.clone();
             let doc_store: Arc<dyn DocumentRepository> = store.clone();
             handle_insights(
@@ -93,7 +99,7 @@ pub async fn run(
                 },
                 item_store,
                 doc_store,
-                llm_client,
+                Some(llm_client),
             )
             .await
         }

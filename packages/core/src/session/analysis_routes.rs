@@ -377,7 +377,7 @@ fn build_cognitive_evolution(
 fn build_tech_radar(id: usize, cluster: &ClusterResult) -> AnalysisRoute {
     let mut ctx = String::new();
     let mut tools: Vec<_> = cluster.global_stats.tool_frequency.iter().collect();
-    tools.sort_by(|a, b| b.1.cmp(a.1));
+    tools.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
     ctx.push_str("工具使用频率:\n");
     for (tool, count) in tools.iter().take(50) {
         ctx.push_str(&format!("  {}: {}\n", tool, count));
@@ -421,7 +421,7 @@ fn build_ai_collaboration(id: usize, cluster: &ClusterResult) -> AnalysisRoute {
     let stats = &cluster.global_stats;
     let mut ctx = "全局协作模式分布:\n".to_string();
     let mut modes: Vec<_> = stats.collaboration_modes.iter().collect();
-    modes.sort_by(|a, b| b.1.cmp(a.1));
+    modes.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
     for (mode, count) in &modes {
         ctx.push_str(&format!("  {}: {}\n", mode, count));
     }
