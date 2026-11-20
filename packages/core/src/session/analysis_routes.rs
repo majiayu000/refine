@@ -3,7 +3,9 @@
 //! 每路专注一个维度，构建 ≤25K 的压缩上下文
 
 use super::attribution::ATTRIBUTION_RULES;
-use super::clustering::{ClusterResult, ProjectCluster};
+use super::clustering::{eligible_observations, ClusterResult, ProjectCluster};
+use super::source_cohort::SessionCohortCluster;
+use std::collections::HashSet;
 
 const MAX_ROUTE_CONTEXT: usize = 25_000;
 
@@ -16,14 +18,18 @@ pub struct AnalysisRoute {
 }
 
 /// 根据聚类结果规划 10 路分析任务
-pub fn plan_routes(cluster: &ClusterResult) -> Vec<AnalysisRoute> {
+pub fn plan_routes(
+    current: &SessionCohortCluster,
+    previous: Option<&SessionCohortCluster>,
+) -> Vec<AnalysisRoute> {
+    let cluster = &current.cluster;
     let mut routes = Vec::new();
     let stats = &cluster.global_stats;
 
     routes.push(build_project_overview(1, cluster));
     routes.push(build_decision_patterns(2, cluster));
     routes.push(build_bug_patterns(3, cluster));
-    routes.push(build_cognitive_evolution(4, cluster));
+    routes.push(build_cognitive_evolution(4, current, previous));
     routes.push(build_tech_radar(5, cluster));
     routes.push(build_ai_collaboration(6, cluster));
     routes.push(build_workflow_patterns(7, cluster));
@@ -214,9 +220,59 @@ fn build_bug_patterns(id: usize, cluster: &ClusterResult) -> AnalysisRoute {
     }
 }
 
-fn build_cognitive_evolution(id: usize, cluster: &ClusterResult) -> AnalysisRoute {
+fn build_cognitive_evolution(
+    id: usize,
+    current: &SessionCohortCluster,
+    previous: Option<&SessionCohortCluster>,
+) -> AnalysisRoute {
+    let cluster = &current.cluster;
     let stats = &cluster.global_stats;
     let mut ctx = String::new();
+    if let Some(previous) = previous {
+        ctx.push_str("## 跨期候选（按项目并列，尚未配对）\n");
+        let previous_items = eligible_observations(&previous.cohort_items);
+        let current_items = eligible_observations(&current.cohort_items);
+        for (name, _) in stats
+            .project_ranking
+            .iter()
+            .filter(|(name, _)| name != "other" && previous.cluster.projects.contains_key(name))
+            .take(6)
+        {
+            ctx.push_str(&format!("### {name}\n"));
+            for (period, cohort, items) in [
+                ("前一等长窗口", previous, &previous_items),
+                ("本期", current, &current_items),
+            ] {
+                for (kind, label, sample_size) in
+                    [("decision", "决策", 3), ("bugfix", "核验/修复记录", 2)]
+                {
+                    let mut documents = HashSet::new();
+                    for item in items
+                        .iter()
+                        .rev()
+                        .filter(|item| {
+                            cohort.cluster.item_projects.get(item.id().as_str()) == Some(name)
+                                && item.tags().iter().any(|tag| tag.as_str() == kind)
+                                && item
+                                    .document_id()
+                                    .is_some_and(|doc| documents.insert(doc.as_str()))
+                        })
+                        .take(sample_size)
+                    {
+                        if let Some(doc_id) = item.document_id() {
+                            let excerpt: String = item.title().chars().take(220).collect();
+                            ctx.push_str(&format!(
+                                "- {period} {label} [会话文档: {}] {excerpt}\n",
+                                doc_id.as_str()
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        ctx.push_str("\n");
+    }
+    ctx.push_str("## 本期认知证据\n");
     for (name, _) in stats.project_ranking.iter().take(10) {
         if let Some(project) = cluster.projects.get(name) {
             ctx.push_str(&format!("## {name}\n"));
@@ -240,6 +296,7 @@ fn build_cognitive_evolution(id: usize, cluster: &ClusterResult) -> AnalysisRout
             r#"## 分析任务: 认知演进
 
 基于有主体标记的决策和知识样本，保留具体项目、时序和证据来源。
+开头先写「跨期追踪」，用于最终报告。最多选择两个可追踪的判断。先判断两期是不是同类任务、验收对象是否相当、行动和结果是否各有记录。用两次不同会话的具体日期、项目和会话文档标记作为定位。选到的有效案例写清前期怎么判断、本期谁在什么环节用了什么判据、实际结果、下一次还需什么证据。明确区分用户判断、Agent 实际执行和结果。报告当前只看到了提议或标签时保留待验证。相同项目、相似词句、同一会话反复改动、只出现一次规则或只有一侧结果均不足以证明跨期改善。候选不足就写未找到可核实的同类对照；无前一等长窗口则说明无对照。下面再写本期分析。
 1. 双环学习：区分沿用原规则修正做法、质疑原规则以及确实改了假设、目标或判据。找出旧规则、触发证据、新规则和谁采纳。没有执行或效果证据就保留未知。Agent 的发现或建议可以写成项目观察。
 2. 学习深度（Bloom）：用实例说明是应用已知办法、分析机制、评估证据，还是设计了新的办法。只描述具体任务，不从会话等级标注推断个人能力或 Dreyfus 阶段。
 3. 判断校准与知识迁移：找出收回结论、缩窄适用范围，或把同一判断用于另一情境的证据。两个相似案例本身不证明存在迁移。
@@ -526,8 +583,53 @@ fn truncate(text: &str, max_chars: usize) -> String {
 }
 
 #[cfg(test)]
-mod unicode_budget_tests {
-    use super::truncate;
+mod tests {
+    use super::{plan_routes, truncate};
+    use crate::knowledge::{DocumentId, Item, Tag};
+    use crate::session::cluster_session_observation_windows;
+
+    #[test]
+    fn cognitive_route_receives_eligible_case_evidence_from_each_window() {
+        fn case(document_id: &str, kind: &str, body: &str) -> Item {
+            let mut item = Item::new_observation(body, "");
+            item.set_document_id(DocumentId::from(document_id));
+            item.set_tags(vec![Tag::new("refine").unwrap(), Tag::new(kind).unwrap()])
+                .unwrap();
+            item
+        }
+        let current = [case(
+            "current-doc",
+            "bugfix",
+            "[主体: 仅 Agent 消息] 实际运行复验",
+        )];
+        let previous = [
+            case(
+                "previous-doc",
+                "decision",
+                "[主体: 仅一条用户原话] 先核对实际运行版本",
+            ),
+            case("foreign-doc", "decision", "非会话材料"),
+        ];
+        let sources = [
+            ("current-doc".to_string(), "codex-session".to_string()),
+            (
+                "previous-doc".to_string(),
+                "claude-code-session".to_string(),
+            ),
+            ("foreign-doc".to_string(), "manual-notes".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        let cohorts = cluster_session_observation_windows(&[&current, &previous], &sources);
+        let combined = plan_routes(&cohorts[0], Some(&cohorts[1]));
+        let track = &combined.iter().find(|route| route.id == 4).unwrap().prompt;
+        assert!(track.contains("前一等长窗口 决策 [会话文档: previous-doc] [主体: 仅一条用户原话]"));
+        assert!(track.contains("本期 核验/修复记录 [会话文档: current-doc]"));
+        assert!(!track.contains("foreign-doc"));
+        assert!(!combined[0].prompt.contains("previous-doc"));
+        let snapshot = plan_routes(&cohorts[0], None);
+        assert!(!snapshot[3].prompt.contains("## 跨期候选"));
+    }
 
     #[test]
     fn truncate_counts_unicode_characters_not_utf8_bytes() {

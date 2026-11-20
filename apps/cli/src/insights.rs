@@ -27,7 +27,7 @@ use tokio::sync::Semaphore;
 const DEFAULT_LLM_CONCURRENCY: usize = 4;
 const FINAL_REPORT_REQUEST_TIMEOUT_MILLIS: u64 = 300_000;
 const FINAL_REPORT_MAX_OUTPUT_TOKENS: u64 = 8_192;
-const INSIGHTS_PROMPT_IDENTITY: &str = "insights-v2:route-v5-attribution:cognitive-report-v9";
+const INSIGHTS_PROMPT_IDENTITY: &str = "insights-v2:route-v6-attribution:longitudinal-report-v10";
 const FINAL_ROUTE_CONTEXT_CHARS: usize = 24_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,7 +265,7 @@ pub async fn handle_insights(
         );
     }
     let routes = if disposition == WindowDisposition::Analyze {
-        plan_routes(cluster_result)
+        plan_routes(&current_cohort, previous_cohort.as_ref())
     } else {
         Vec::new()
     };
