@@ -71,9 +71,19 @@ pub(super) fn progress_context(
         if rank < 3 {
             context.push_str(&format!("### {name}\n"));
             let mut check_added = false;
-            for (date, id, _, item, attribution) in
-                recent.iter().filter(|row| row.2 == name).take(8)
+            let project_sessions: Vec<_> = recent.iter().filter(|row| row.2 == name).collect();
+            let mut selected = HashSet::new();
+            // Keep the closing developments, then retain the first separate
+            // milestones so a later build does not replace an earlier check.
+            for &(date, id, _, item, attribution) in project_sessions
+                .iter()
+                .take(8)
+                .chain(project_sessions.iter().rev().take(2))
+                .copied()
             {
+                if !selected.insert(id) {
+                    continue;
+                }
                 let mut remaining = 420;
                 let mut entries = String::new();
                 for (entry, missing_reference) in attribution.weekly_excerpt(item) {
@@ -125,7 +135,7 @@ pub(super) fn progress_context(
         (context, source_checks)
     } else {
         (
-            format!("## 会话进展摘录（重点项目按末条消息取近期会话，其余项目抽样）\n{context}"),
+            format!("## 会话进展摘录（重点项目保留期初与近期记录，其余项目抽样）\n{context}"),
             source_checks,
         )
     }
@@ -340,7 +350,7 @@ async fn review_report(
     let focus = if growth {
         "这次只核对 L4 成长处方。逐段查找对用户的行动、未行动或事前安排的断言。没有用户原话支持时，删去这些断言并保留可见结果。特别检查 AI 协作改进，该节只写下一次如何委托、执行、交付。删去该节所有本期起点事实、事后归因及因果推断，保留下次的具体步骤和完成凭证。核对数量口径，有包含关系的分项不得直接相加。"
     } else {
-        "这次只核对本期变化和 L1–L3。逐个比对草稿已写到的重点项目与近期会话摘录。若草稿漏写同一事项后来撤回的提案、改回的规则或带版本与分项结果的实测，补到对应段落。原会话已回读的摘录优先于摘要，没有总数就保留分项。只在原话可见时用引号表示用户逐字发言。归因限定到具体案例，证据不支持时不写用户介入都发生在事后。保留认知演进中的各个独立维度。验收对象不同的案例只作本期或前期独立观察。"
+        "这次只核对本期变化和 L1–L3。对照重点项目的期初与近期摘录，补写改变结论的后续决定和各版本独立的实测结果。同一项目若有不同版本或不同对象的验收，带版本的早期通过项应沿时间保留；晚期发布、实测、回滚各写自己的凭证。原会话已回读的摘录优先于摘要，没有总数就保留分项。只在原话可见时用引号表示用户逐字发言。归因限定到具体案例。保留认知演进中的各个独立维度。验收对象不同的案例只作独立观察。"
     };
     let prompt = format!(
         r#"校核周报定稿，只返回需要改动的段落。重点逐一核对：
@@ -400,7 +410,7 @@ fn apply_review(report: &str, review: BTreeMap<usize, String>) -> Result<String>
     Ok(paragraphs.join("\n\n"))
 }
 
-async fn complete_part(
+pub(super) async fn complete_part(
     client: &Arc<dyn LlmClient>,
     operation: &str,
     prompt: &str,
@@ -433,7 +443,7 @@ mod tests {
         let mut items = Vec::new();
         let mut docs = Vec::new();
         let mut sources = HashMap::new();
-        for n in 0..10 {
+        for n in 0..12 {
             let id = DocumentId::from(format!("doc-{n}").as_str());
             let mut item = Item::new_observation("会话", "");
             item.set_document_id(id.clone());
@@ -464,7 +474,9 @@ mod tests {
         assert!(context.contains("有用户参与的决策摘录：用户说明约束后撤回"));
         assert!(context.contains("同会话相邻决策摘录：早期提案"));
         assert!(context.contains("进展记录：结果 9"));
-        assert!(!context.contains("结果 1\n"));
+        assert!(context.contains("结果 1\n"));
+        assert!(!context.contains("结果 3\n"));
+        assert_eq!(context.matches("会话文档 doc-0").count(), 1);
     }
 
     #[test]

@@ -1,6 +1,7 @@
-use super::{run_json, ProcessRunner, Runner};
+use super::{load_one_session, load_remem_session_summaries, run_json, ProcessRunner, Runner};
+use crate::session::{MessageRole, SessionMessage};
 use anyhow::{ensure, Result};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Local, Utc};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -22,6 +23,14 @@ pub struct PhraseHits {
     pub truncated: bool,
     /// Short excerpts around the phrase, newest first, to tell real use from discussion.
     pub samples: Vec<String>,
+    user_tasks: Vec<UserTask>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UserTask {
+    project: String,
+    session_id: String,
+    message_id: i64,
 }
 
 impl PhraseHits {
@@ -44,6 +53,43 @@ impl PhraseHits {
         }
         out
     }
+
+    /// Reopen only exact, uniquely identified user hits. Nearby source turns
+    /// and the latest replies are evidence for review, not an adoption verdict.
+    pub fn task_contexts(&self, since: DateTime<Utc>, until: DateTime<Utc>) -> Result<Vec<String>> {
+        if self.user_tasks.is_empty() {
+            return Ok(Vec::new());
+        }
+        let summaries = load_remem_session_summaries()?;
+        let mut contexts = Vec::new();
+        for hit in &self.user_tasks {
+            let mut matches = summaries.iter().filter(|session| {
+                session.project == hit.project && session.session_id == hit.session_id
+            });
+            let Some(summary) = matches.next() else {
+                continue;
+            };
+            if matches.next().is_some()
+                || matches!(summary.session_mode.as_str(), "unattended" | "subagent")
+            {
+                continue;
+            }
+            let session_ref = summary.stable_document_url();
+            let Ok(loaded) = load_one_session(&ProcessRunner, summary.clone()) else {
+                continue;
+            };
+            if let Some(context) = task_context(
+                loaded.session.facet_messages(),
+                hit,
+                &self.phrase,
+                since,
+                until,
+            ) {
+                contexts.push(format!("会话 {session_ref}\n{context}"));
+            }
+        }
+        Ok(contexts)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -59,6 +105,10 @@ struct SearchRow {
     id: i64,
     role: String,
     content: String,
+    #[serde(default)]
+    project: String,
+    #[serde(default)]
+    session_id: String,
 }
 
 /// Count exact phrase hits within `[since, until)`.
@@ -85,12 +135,21 @@ fn count_raw_phrase_with_runner<R: Runner>(
     let mut scanned = 0usize;
     let mut by_role = BTreeMap::new();
     let mut samples = Vec::new();
+    let mut user_tasks = Vec::<UserTask>::new();
     let mut truncated = false;
+    // Search tokenization can drop matches at punctuation; verify verbatim
+    // below using the original phrase.
+    let searchable = phrase.trim_matches(|c: char| !c.is_alphanumeric());
+    let searchable = if searchable.is_empty() {
+        phrase
+    } else {
+        searchable
+    };
     loop {
         let args = vec![
             "raw".to_string(),
             "search".to_string(),
-            phrase.to_string(),
+            searchable.to_string(),
             "--since".to_string(),
             since_epoch.to_string(),
             "--until".to_string(),
@@ -114,6 +173,20 @@ fn count_raw_phrase_with_runner<R: Runner>(
             }
             rows += 1;
             *by_role.entry(row.role.clone()).or_insert(0) += 1;
+            if row.role == "user"
+                && user_tasks.len() < 2
+                && !row.project.is_empty()
+                && !row.session_id.is_empty()
+                && !user_tasks
+                    .iter()
+                    .any(|hit| hit.project == row.project && hit.session_id == row.session_id)
+            {
+                user_tasks.push(UserTask {
+                    project: row.project.clone(),
+                    session_id: row.session_id.clone(),
+                    message_id: row.id,
+                });
+            }
             if samples.len() < SAMPLE_COUNT {
                 samples.push(format!(
                     "[{}，原文 #{}] {}",
@@ -138,7 +211,51 @@ fn count_raw_phrase_with_runner<R: Runner>(
         by_role,
         truncated,
         samples,
+        user_tasks,
     })
+}
+
+fn task_context<'a>(
+    messages: impl Iterator<Item = &'a SessionMessage>,
+    hit: &UserTask,
+    phrase: &str,
+    since: DateTime<Utc>,
+    until: DateTime<Utc>,
+) -> Option<String> {
+    let messages: Vec<_> = messages
+        .filter_map(|message| {
+            let meta = message.provenance.as_ref()?;
+            (message.role != MessageRole::System && (since..until).contains(&meta.event_time))
+                .then_some((message, meta))
+        })
+        .collect();
+    let index = messages.iter().position(|(message, meta)| {
+        meta.id == hit.message_id
+            && message.role == MessageRole::User
+            && message.content.contains(phrase)
+    })?;
+    let end = (index + 6).min(messages.len());
+    let tail: Vec<_> = messages[end..]
+        .iter()
+        .rev()
+        .filter(|(message, _)| message.role == MessageRole::Assistant)
+        .take(2)
+        .collect();
+    let mut context = String::new();
+    for (message, meta) in messages[index.saturating_sub(1)..end]
+        .iter()
+        .chain(tail.into_iter().rev())
+    {
+        let text: String = message.content.chars().take(500).collect();
+        context.push_str(&format!(
+            "- {} {} 原文 #{} {}\n",
+            meta.event_time.with_timezone(&Local).format("%m-%d %H:%M"),
+            message.role.as_str(),
+            meta.id,
+            text.split_whitespace().collect::<Vec<_>>().join(" "),
+        ));
+    }
+    Some(context)
 }
 
 fn excerpt(content: &str, phrase: &str) -> String {
@@ -215,6 +332,8 @@ mod tests {
         assert_eq!(hits.by_role.get("assistant"), Some(&2));
         assert_eq!(hits.by_role.get("user"), Some(&1));
         assert!(!hits.truncated);
+        assert_eq!(hits.user_tasks.len(), 1);
+        assert_eq!(hits.user_tasks[0].session_id, "s1");
         let calls = runner.calls.borrow();
         assert_eq!(calls.len(), 2);
         assert_eq!(
@@ -226,6 +345,52 @@ mod tests {
         assert!(calls[0].contains(&(until.timestamp() - 1).to_string()));
         assert!(hits.render().contains("出现 3 行"));
         assert!(hits.render().contains("跨宿主会话数无法可靠计算"));
+    }
+
+    #[test]
+    fn task_context_reopens_the_user_turn_and_keeps_only_observed_replies() {
+        use crate::session::MessageProvenance;
+        let (since, until) = window();
+        let messages = vec![
+            SessionMessage {
+                role: MessageRole::User,
+                content: "验收口径：核对全部 12 项。".into(),
+                provenance: Some(MessageProvenance {
+                    id: 10,
+                    event_time: since,
+                }),
+            },
+            SessionMessage {
+                role: MessageRole::Assistant,
+                content: "已核对 12 项，有 2 项失败。".into(),
+                provenance: Some(MessageProvenance {
+                    id: 11,
+                    event_time: since + chrono::Duration::minutes(20),
+                }),
+            },
+            SessionMessage {
+                role: MessageRole::Assistant,
+                content: "观察期外才完成了修复。".into(),
+                provenance: Some(MessageProvenance {
+                    id: 12,
+                    event_time: until,
+                }),
+            },
+        ];
+        let hit = UserTask {
+            project: "/repo".into(),
+            session_id: "s1".into(),
+            message_id: 10,
+        };
+        let context = task_context(messages.iter(), &hit, "验收口径：", since, until).unwrap();
+        assert!(context.contains("user 原文 #10"));
+        assert!(context.contains("assistant 原文 #11"));
+        assert!(!context.contains("原文 #12"));
+        let assistant = UserTask {
+            message_id: 11,
+            ..hit
+        };
+        assert!(task_context(messages.iter(), &assistant, "核对", since, until).is_none());
     }
 
     #[test]

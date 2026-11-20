@@ -1,5 +1,6 @@
 //! insights v2 — 本地聚类、并发分析与报告生成
 
+mod experiments;
 mod report_generation;
 
 use crate::insights_checkpoint::{DatasetSignature, InsightsCheckpoint, CHECKPOINT_VERSION};
@@ -9,25 +10,24 @@ use crate::insights_manifest::{
     rotation_seed, route_plan_identity, source_revision, EventTimeWindow, InsightsManifest,
 };
 use anyhow::{Context, Result};
-use chrono::{DateTime, Duration, Local, Utc};
+use chrono::{Duration, Utc};
 use refine_core::infra::{llm_with_retry_policy_for, LlmClient, LlmRetryPolicy};
 use refine_core::knowledge::{
     Document, DocumentRepository, ItemRepository, ObservationDocumentMeta,
 };
 use refine_core::session::{
     annotate_observations, attach_experiment_review, build_final_prompt_with_delta,
-    cluster_session_observation_windows, count_raw_phrase, experiment_card_action,
-    experiment_card_signal, extract_experiment_card, format_data_quality_stats,
-    merge_route_results_with_budget, plan_routes, CognitiveComparison, CoverageNote,
-    DataQualityStats, ReportGuidance, RouteResult, SessionAttribution, EXPERIMENT_CARD_URL,
-    ROUTE_SYSTEM_PROMPT,
+    cluster_session_observation_windows, experiment_card_action, experiment_card_signal,
+    extract_experiment_card, format_data_quality_stats, merge_route_results_with_budget,
+    plan_routes, CognitiveComparison, CoverageNote, DataQualityStats, ReportGuidance, RouteResult,
+    SessionAttribution, EXPERIMENT_CARD_URL, ROUTE_SYSTEM_PROMPT,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 
 const DEFAULT_LLM_CONCURRENCY: usize = 4;
-const INSIGHTS_PROMPT_IDENTITY: &str = "insights-v2:route-v8-progress:automatic-review-v20";
+const INSIGHTS_PROMPT_IDENTITY: &str = "insights-v2:route-v8-progress:automatic-review-v21";
 const FINAL_ROUTE_CONTEXT_CHARS: usize = 24_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -481,7 +481,7 @@ pub async fn handle_insights(
     let combined = format!("{progress}{analyses}");
     let (experiment_review, may_propose_experiment) =
         if options.with_prescription && !options.all_snapshot {
-            review_experiment(doc_store.as_ref(), cutoff).await?
+            experiments::review_experiment(doc_store.as_ref(), cutoff, Some(&client)).await?
         } else {
             (None, false)
         };
@@ -528,47 +528,6 @@ pub async fn handle_insights(
         persist_experiment_card(&report, doc_store.as_ref()).await?;
     }
     Ok(())
-}
-
-async fn review_experiment(
-    doc_store: &dyn DocumentRepository,
-    cutoff: DateTime<Utc>,
-) -> Result<(Option<String>, bool)> {
-    let Some(card) = doc_store
-        .find_by_url(EXPERIMENT_CARD_URL)
-        .await
-        .context("读取上期实验卡片失败")?
-    else {
-        return Ok((None, true));
-    };
-    // The existing URL is upserted, so updated_at dates the current card.
-    let since = card.updated_at();
-    let due = since + Duration::days(7);
-    let start = since.with_timezone(&Local).format("%Y-%m-%d %H:%M %Z");
-    let end = due.with_timezone(&Local).format("%Y-%m-%d %H:%M %Z");
-    let action =
-        experiment_card_action(card.raw_content()).unwrap_or_else(|| "卡片未记录做法".into());
-    let review = format!("### 上期实验复查\n\n{action}\n\n观察期为 {start} 至 {end}。");
-    if cutoff < due {
-        return Ok((Some(format!("{review}\n\n观察中，原实验继续保留。")), false));
-    }
-
-    let evidence = match experiment_card_signal(card.raw_content()) {
-        Some(phrase) => {
-            let counted =
-                tokio::task::spawn_blocking(move || count_raw_phrase(&phrase, since, due)).await;
-            match counted {
-                Ok(Ok(hits)) => hits.render(),
-                Ok(Err(error)) => format!("未取得短语计数（{error:#}）。"),
-                Err(error) => format!("未取得短语计数（{error}）。"),
-            }
-        }
-        None => "卡片未记录固定短语。".to_string(),
-    };
-    let review = format!(
-        "{review}\n\n{evidence}\n\n短语命中用于定位原文。实验是否执行及其效果待核对任务行为与结果。"
-    );
-    Ok((Some(review), true))
 }
 
 async fn persist_experiment_card(report: &str, doc_store: &dyn DocumentRepository) -> Result<()> {
@@ -641,12 +600,15 @@ mod tests {
         });
         store.save(&card).await.unwrap();
         let due = issued + Duration::days(7);
-        let (review, replace) = super::review_experiment(&store, due - Duration::seconds(1))
-            .await
-            .unwrap();
+        let (review, replace) =
+            super::experiments::review_experiment(&store, due - Duration::seconds(1), None)
+                .await
+                .unwrap();
         assert!(!replace);
         assert!(review.unwrap().contains("观察中，原实验继续保留"));
-        let (review, replace) = super::review_experiment(&store, due).await.unwrap();
+        let (review, replace) = super::experiments::review_experiment(&store, due, None)
+            .await
+            .unwrap();
         assert!(replace);
         let review = review.unwrap();
         assert!(review.contains("未记录固定短语"));
