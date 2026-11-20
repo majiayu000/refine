@@ -68,7 +68,7 @@ pub(super) async fn generate(
     )
     .await
     .context("本周复盘生成失败，分析结果已留在 checkpoint")?;
-    if guidance != ReportGuidance::Omit {
+    let mut growth = if guidance != ReportGuidance::Omit {
         ensure!(
             !report.lines().any(|line| line.trim() == "## L4 成长处方"),
             "本周复盘提前生成了 L4，分析结果已留在 checkpoint"
@@ -88,14 +88,32 @@ pub(super) async fn generate(
             growth.lines().next() == Some("## L4 成长处方"),
             "成长处方须从 L4 标题开始，分析结果已留在 checkpoint"
         );
-        report.push_str("\n\n");
-        report.push_str(growth);
-    }
+        growth.to_owned()
+    } else {
+        String::new()
+    };
     if review_weekly {
         println!("草稿已生成，自动校核事实与证据...");
-        report = review_report(client, &report, analysis)
-            .await
+        let check_body = review_report(client, &report, analysis, false);
+        let check_growth = async {
+            if growth.is_empty() {
+                Ok((String::new(), 0))
+            } else {
+                review_report(client, &growth, analysis, true).await
+            }
+        };
+        let (body_review, growth_review) = tokio::try_join!(check_body, check_growth)
             .context("周报自动校核失败，分析结果已留在 checkpoint")?;
+        report = body_review.0;
+        growth = growth_review.0;
+        println!(
+            "自动校核完成，调整 {} 段。",
+            body_review.1 + growth_review.1
+        );
+    }
+    if !growth.is_empty() {
+        report.push_str("\n\n");
+        report.push_str(&growth);
     }
     Ok(report)
 }
@@ -104,7 +122,8 @@ async fn review_report(
     client: &Arc<dyn LlmClient>,
     report: &str,
     analysis: &str,
-) -> Result<String> {
+    growth: bool,
+) -> Result<(String, usize)> {
     let mut draft = String::new();
     for (index, paragraph) in report.split("\n\n").enumerate() {
         if is_editable(paragraph) {
@@ -113,8 +132,14 @@ async fn review_report(
             draft.push_str(&format!("{paragraph}\n\n"));
         }
     }
+    let focus = if growth {
+        "这次只核对 L4 成长处方。逐段查找对用户的行动、未行动或事前安排的断言。没有用户原话支持时，删去这些断言并保留可见结果。特别检查 AI 协作改进，该节只写下一次如何委托、执行、交付。删去该节所有本期起点事实、事后归因及因果推断，保留下次的具体步骤和完成凭证。"
+    } else {
+        "这次只核对本期变化和 L1–L3。保留认知演进中的各个独立维度。验收对象不同的案例只作本期或前期独立观察，不能作为有效的跨期对照。"
+    };
     let prompt = format!(
         r#"校核周报定稿，只返回需要改动的段落。重点逐一核对：
+{focus}
 - 项目的核实、补做、合并、部署、通过是不同事件。对账中已处理与新增待处理分列，保留已确认的下限和无法核实的范围。测试证据只对应它真正验过的包、环境和场景。不同服务的部署记录不能给另一个 PR 背书。
 - 在每一节查找“你事前没说清”“你没有先核对”“你先同意了范围”等归因和推测。仅能看到先交付、后扩大时，改成这两步实际发生的动作。真正的选择、原话和用户确认需要内容证据；说话时间与顺序不证明采纳，Agent 执行和复盘结论不能算作用户行为。成长处方的约定和练习按未来动作写。
 - 对跨期段落核对两期的具体任务、验收对象、动作以及结果。一个可用性排查和另一次错误呈现规则调整不能合成一条演进；同项目和相似术语不够。缺少可比对象时说明缺的证据，删去相关的成长结论。已有证据仅支持比较项目流程时，保留各自进度和未验项。
@@ -128,7 +153,12 @@ async fn review_report(
 ## 带编号的周报草稿
 {draft}"#,
     );
-    let response = complete_part(client, "insights.review", &prompt, REVIEW_SYSTEM_PROMPT).await?;
+    let operation = if growth {
+        "insights.review.growth"
+    } else {
+        "insights.review"
+    };
+    let response = complete_part(client, operation, &prompt, REVIEW_SYSTEM_PROMPT).await?;
     let review: BTreeMap<usize, String> = serde_json::from_str(
         response
             .trim()
@@ -138,9 +168,7 @@ async fn review_report(
     )
     .context("周报校核未返回段落 JSON")?;
     let edits = review.len();
-    let result = apply_review(report, review)?;
-    println!("自动校核完成，调整 {edits} 段。");
-    Ok(result)
+    Ok((apply_review(report, review)?, edits))
 }
 
 fn is_editable(paragraph: &str) -> bool {
