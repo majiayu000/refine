@@ -6,6 +6,7 @@
 //! order, so an Agent's execution error is not read as the user's habit, and an
 //! entry without references stays unknown.
 
+use super::facet_sections::extract_section_items;
 use super::MessageRole;
 use crate::knowledge::{Item, RestoreParams};
 use chrono::{DateTime, Local, Utc};
@@ -24,6 +25,8 @@ pub const ATTRIBUTION_RULES: &str = "归因规则（条目前的 [主体: …] �
 - 用户后续回应可能是确认、补充要求、回答澄清或纠正；没有内容证据不得称为纠正、接受或否定。
 - 「仅 Agent 消息」「主体不明」不得用于评价用户的认知、判断或习惯，只能写成 Agent 执行情况或证据缺口。
 - 阻力、返工条目：标签顺序不决定归因，要对照条目内容与引用的原话。较早的用户消息已提出纠正里的同一要求 → “用户已说明但 Agent 违背”，属 Agent 执行问题；内容明确显示该要求在 Agent 执行之后、纠正时才第一次提出 → “用户事前未说明”；看不出较早消息是否已提出 → “主体不明”。阻力条目不得默认写成用户没说清；只有归为“用户事前未说明”的阻力才可作为用户习惯的证据。";
+
+pub(super) const RESULT_BOUNDARIES: &str = "结果边界：按对象、范围和版本核对状态。区分核实、实际执行、验证通过和最终交付。已有结果与新增待处理项分开写，保留无法查询的范围与数量下限。构建、CI、旧版实测各只证明对应对象的结果。进展记录有更具体的状态时，以其范围收窄概览，证据相冲突则写明待核对。";
 
 /// Speaker order of the messages one facet entry cites.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,8 +258,28 @@ impl SessionAttribution {
         let Some(ObservationFacets::Entry(field, index)) = self.observations.get(item_id) else {
             return false;
         };
+        self.facet_within(field, *index, window)
+    }
+
+    pub(super) fn progress_within(
+        &self,
+        item: &Item,
+        window: &Range<DateTime<Utc>>,
+    ) -> Vec<String> {
+        if self.observations.get(item.id().as_str()) != Some(&ObservationFacets::All) {
+            return Vec::new();
+        }
+        extract_section_items(item.content(), "进展")
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| self.facet_within("project_progress", *index, window))
+            .map(|(_, entry)| entry)
+            .collect()
+    }
+
+    fn facet_within(&self, field: &str, index: usize, window: &Range<DateTime<Utc>>) -> bool {
         self.citations
-            .get(&(field.clone(), *index))
+            .get(&(field.to_owned(), index))
             .and_then(|messages| messages.first().zip(messages.last()))
             .is_some_and(|(first, last)| {
                 window.contains(&first.event_time) && window.contains(&last.event_time)
@@ -274,6 +297,7 @@ const LABELLED_SECTIONS: &[(&str, &str)] = &[
     ("Bug 修复", "bugs_fixed"),
     ("阻力", "friction"),
     ("问题", "questions"),
+    ("进展", "project_progress"),
 ];
 
 /// Return copies of `items` whose decision, bug-fix, friction and question

@@ -9,6 +9,7 @@ mod chunking;
 mod clustering;
 mod discovery;
 mod evidence;
+mod facet_sections;
 mod facets;
 mod filter;
 mod parser;

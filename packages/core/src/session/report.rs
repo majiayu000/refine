@@ -2,7 +2,7 @@
 //!
 //! 将 10 路 LLM 分析结果合并为最终报告
 
-use super::attribution::ATTRIBUTION_RULES;
+use super::attribution::{ATTRIBUTION_RULES, RESULT_BOUNDARIES};
 use super::clustering::{DataQualityStats, GlobalStats};
 use serde::{Deserialize, Serialize};
 
@@ -245,6 +245,7 @@ pub fn build_final_prompt_with_delta_and_budget(
 
 ## 判断主体
 {attribution_rules}
+{RESULT_BOUNDARIES}
 
 ## 各维度分析
 {analysis}
@@ -331,7 +332,7 @@ fn growth_outline(guidance: ReportGuidance) -> String {
 ### 阻力热点
 从 L3 挑一至两处最值得提前介入的阻力，写清它在这次为什么漏过去，最早能在哪一步看见信号，以及谁负责处理。
 ### 技能路线图
-沿本周案例写一至三条进阶路线。分别说明已经做到哪一步、目前卡在哪、选哪件手上的任务练习、到什么表现才算掌握。证据充足时写出能区分两个结果的具体练法。
+沿本周案例写一至三条进阶路线。分别说明已经做到哪一步、目前卡在哪、选哪件手上的任务练习、到什么表现才算掌握。每条展开一次能执行的练习，写清用哪份输入或版本、做哪几个动作、怎样识别一个典型失败、完成后留下哪一条凭证。优先沿用手头任务实际存在的验收表或产物。
 ### AI 协作改进
 选本周一件真实的协作任务，按开始、执行、交付写清你何时拍板、Agent 能独立推进的核验、需要带回的证据。给一句下次能原样使用的委托指令。
 ### 下一步行动
@@ -351,6 +352,8 @@ pub fn build_growth_prompt(report: &str, analysis: &str, guidance: ReportGuidanc
 有充分案例时，成长处方约 2,800 至 3,400 个可见字符。用二至三条具体技能路线贯穿全文，每条用短段写明本周做到了什么、同一办法在哪些条件下失效、下一次的练习任务、起点和完成判据。用“案例—判断—练习”的对应关系保持细节。
 把处方写成可试的行动。结论、实际执行和未验证效果分别表述。不能从结果偏离推断用户事前没说明，也不能把 Agent 提议或自述续写为用户确认。技能阶段和跨期效果以可核对的事实为准。
 {ATTRIBUTION_RULES}
+{RESULT_BOUNDARIES}
+前文只用于定位案例，不能当作独立证据。处方若需要复述进展，逐项对照分析证据，缺少佐证的结果留待核对。练习写成未来动作。
 
 ## 周报已写出的案例与判断
 {body}
