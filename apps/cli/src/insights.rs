@@ -27,7 +27,7 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 
 const DEFAULT_LLM_CONCURRENCY: usize = 4;
-const INSIGHTS_PROMPT_IDENTITY: &str = "insights-v2:route-v8-progress:automatic-review-v21";
+const INSIGHTS_PROMPT_IDENTITY: &str = "insights-v2:route-v8-progress:automatic-review-v22";
 const FINAL_ROUTE_CONTEXT_CHARS: usize = 24_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

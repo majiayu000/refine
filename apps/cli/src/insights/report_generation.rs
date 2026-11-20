@@ -84,7 +84,7 @@ pub(super) fn progress_context(
                 if !selected.insert(id) {
                     continue;
                 }
-                let mut remaining = 420;
+                let mut remaining = 550;
                 let mut entries = String::new();
                 for (entry, missing_reference) in attribution.weekly_excerpt(item) {
                     let size = entry.chars().count() + 3;
@@ -165,7 +165,7 @@ pub(super) async fn hydrate_progress(
             tokio::task::spawn_blocking(move || load_remem_document_content(&url, &hash)).await?;
         let quote = match source {
             Ok(text) => {
-                matching_source_line(&text, line.split_once("进展记录：").map_or("", |(_, t)| t))
+                matching_source_excerpt(&text, line.split_once("进展记录：").map_or("", |(_, t)| t))
             }
             Err(error) => {
                 tracing::warn!(document = %id, %error, "weekly evidence source unavailable");
@@ -183,7 +183,7 @@ pub(super) async fn hydrate_progress(
     Ok(context)
 }
 
-fn matching_source_line(source: &str, query: &str) -> Option<String> {
+fn matching_source_excerpt(source: &str, query: &str) -> Option<String> {
     fn pairs(text: &str) -> HashSet<(char, char)> {
         let mut letters = text.chars().filter(|c| c.is_alphanumeric());
         let mut previous = letters.next();
@@ -193,14 +193,32 @@ fn matching_source_line(source: &str, query: &str) -> Option<String> {
     }
     let query = query.split_once(']').map_or(query, |(_, entry)| entry);
     let query = pairs(query);
-    source
-        .lines()
-        .map(str::trim)
-        .filter(|line| line.chars().count() <= 420)
-        .map(|line| (pairs(line).intersection(&query).count(), line))
+    let lines: Vec<_> = source.lines().map(str::trim).collect();
+    let (_, index) = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.chars().count() <= 420)
+        .map(|(index, line)| (pairs(line).intersection(&query).count(), index))
         .filter(|(score, _)| *score >= 6)
-        .max_by_key(|(score, _)| *score)
-        .map(|(_, line)| line.to_owned())
+        .max_by_key(|(score, _)| *score)?;
+    // The summary line and its nearby outcome details can be separate
+    // paragraphs. Stay inside the response that supplied the match.
+    let details = lines[index + 1..]
+        .iter()
+        .take_while(|line| {
+            !["User: ", "Assistant: ", "System: "]
+                .iter()
+                .any(|prefix| line.starts_with(prefix))
+        })
+        .filter(|line| !line.is_empty())
+        .take(2)
+        .map(|line| line.chars().take(260).collect::<String>());
+    Some(
+        std::iter::once(lines[index].to_owned())
+            .chain(details)
+            .collect::<Vec<_>>()
+            .join("\n    "),
+    )
 }
 
 fn final_report_retry_policy() -> LlmRetryPolicy {
@@ -350,7 +368,7 @@ async fn review_report(
     let focus = if growth {
         "这次只核对 L4 成长处方。逐段查找对用户的行动、未行动或事前安排的断言。没有用户原话支持时，删去这些断言并保留可见结果。特别检查 AI 协作改进，该节只写下一次如何委托、执行、交付。删去该节所有本期起点事实、事后归因及因果推断，保留下次的具体步骤和完成凭证。核对数量口径，有包含关系的分项不得直接相加。"
     } else {
-        "这次只核对本期变化和 L1–L3。对照重点项目的期初与近期摘录，补写改变结论的后续决定和各版本独立的实测结果。同一项目若有不同版本或不同对象的验收，带版本的早期通过项应沿时间保留；晚期发布、实测、回滚各写自己的凭证。原会话已回读的摘录优先于摘要，没有总数就保留分项。只在原话可见时用引号表示用户逐字发言。归因限定到具体案例。保留认知演进中的各个独立维度。验收对象不同的案例只作独立观察。"
+        "这次只核对本期变化和 L1–L3。对照重点项目的期初与近期摘录，补写改变结论的后续决定和各版本独立的实测结果。同一项目若有不同版本或不同对象的验收，带版本的早期通过项应沿时间保留；晚期发布、实测、回滚各写自己的凭证。原会话已回读的摘录优先于摘要，没有总数就保留分项，并说清未通过项是什么、属于哪一轮。只在原话可见时用引号表示用户逐字发言。归因限定到具体案例。保留认知演进中的各个独立维度。验收对象不同的案例只作独立观察。"
     };
     let prompt = format!(
         r#"校核周报定稿，只返回需要改动的段落。重点逐一核对：
@@ -482,10 +500,10 @@ mod tests {
     #[test]
     fn matches_original_result_without_inheriting_the_summary_total() {
         let summary = "[主体: 主体不明] 完成真机 33 项清单走查：过 29、不过 1、跳过 2";
-        let source = "Assistant: 开始按清单走查。\n**真机走查：过 29、不过 1、跳过 2、没验 0**";
+        let source = "Assistant: 开始按清单走查。\n**真机走查：过 29、不过 1、跳过 2、没验 0**\n\n- 不过项：带图发送。\nUser: 下次另行重验。";
         assert_eq!(
-            matching_source_line(source, summary).as_deref(),
-            Some("**真机走查：过 29、不过 1、跳过 2、没验 0**")
+            matching_source_excerpt(source, summary).as_deref(),
+            Some("**真机走查：过 29、不过 1、跳过 2、没验 0**\n    - 不过项：带图发送。")
         );
     }
 
