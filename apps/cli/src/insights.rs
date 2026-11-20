@@ -27,7 +27,7 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 
 const DEFAULT_LLM_CONCURRENCY: usize = 4;
-const INSIGHTS_PROMPT_IDENTITY: &str = "insights-v2:route-v8-progress:case-and-growth-v14";
+const INSIGHTS_PROMPT_IDENTITY: &str = "insights-v2:route-v8-progress:automatic-review-v15";
 const FINAL_ROUTE_CONTEXT_CHARS: usize = 24_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -491,7 +491,14 @@ pub async fn handle_insights(
         }),
         ReportGuidance::Omit,
     );
-    let report = report_generation::generate(&client, &final_prompt, &combined, guidance).await?;
+    let report = report_generation::generate(
+        &client,
+        &final_prompt,
+        &combined,
+        guidance,
+        !options.all_snapshot,
+    )
+    .await?;
     let body = match experiment_review {
         Some(review) => attach_experiment_review(&report, &review),
         None => report.clone(),
