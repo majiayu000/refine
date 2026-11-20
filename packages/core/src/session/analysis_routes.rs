@@ -270,7 +270,7 @@ fn build_cognitive_evolution(
                 }
             }
         }
-        ctx.push_str("\n");
+        ctx.push('\n');
     }
     ctx.push_str("## 本期认知证据\n");
     for (name, _) in stats.project_ranking.iter().take(10) {
