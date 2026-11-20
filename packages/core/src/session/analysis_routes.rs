@@ -216,29 +216,17 @@ fn build_bug_patterns(id: usize, cluster: &ClusterResult) -> AnalysisRoute {
 
 fn build_cognitive_evolution(id: usize, cluster: &ClusterResult) -> AnalysisRoute {
     let stats = &cluster.global_stats;
-    let mut ctx = "全局认知水平分布:\n".to_string();
-    let mut levels: Vec<_> = stats.cognitive_levels.iter().collect();
-    levels.sort_by(|a, b| b.1.cmp(a.1));
-    for (level, count) in &levels {
-        ctx.push_str(&format!("  {}: {}\n", level, count));
-    }
-
-    ctx.push_str("\n按项目认知水平:\n");
+    let mut ctx = String::new();
     for (name, _) in stats.project_ranking.iter().take(10) {
-        if let Some(p) = cluster.projects.get(name) {
-            if p.cognitive_levels.is_empty() {
-                continue;
+        if let Some(project) = cluster.projects.get(name) {
+            ctx.push_str(&format!("## {name}\n"));
+            for decision in project.decision_titles.iter().take(12) {
+                ctx.push_str(&format!("- 决策：{decision}\n"));
             }
-            ctx.push_str(&format!("  {}: {:?}\n", name, p.cognitive_levels));
-        }
-    }
-
-    ctx.push_str("\n知识获取样本:\n");
-    for (name, _) in stats.project_ranking.iter().take(10) {
-        if let Some(p) = cluster.projects.get(name) {
-            for k in p.knowledge_gained.iter().take(5) {
-                ctx.push_str(&format!("- [{}] {}\n", name, k));
+            for knowledge in project.knowledge_gained.iter().take(5) {
+                ctx.push_str(&format!("- 形成的知识：{knowledge}\n"));
             }
+            ctx.push('\n');
         }
         if ctx.chars().count() > MAX_ROUTE_CONTEXT {
             break;
@@ -249,14 +237,13 @@ fn build_cognitive_evolution(id: usize, cluster: &ClusterResult) -> AnalysisRout
         id,
         title: "认知演进".to_string(),
         prompt: format!(
-            r#"## 分析任务: 认知演进 (Dreyfus/Bloom)
+            r#"## 分析任务: 认知演进
 
-基于认知水平分布和知识获取数据。认知水平是模型对单个会话的粗标注：只描述分布，不得据此评定能力、段位或升降。
-1. 标签分布集中在哪些领域（不是能力评估）
-2. Bloom 认知层级: 活动集中在哪个层（应用/分析/评估/创造）
-3. 双环学习: 是否有质疑底层假设的迹象
-4. 学习曲线: 知识获取主题是否在变深
-5. 各项目的认知水平差异说明什么
+基于有主体标记的决策和知识样本，保留具体项目、时序和证据来源。
+1. 双环学习：区分沿用原规则修正做法、质疑原规则以及确实改了假设、目标或判据。找出旧规则、触发证据、新规则和谁采纳。没有执行或效果证据就保留未知。Agent 的发现或建议可以写成项目观察。
+2. 学习深度（Bloom）：用实例说明是应用已知办法、分析机制、评估证据，还是设计了新的办法。只描述具体任务，不从会话等级标注推断个人能力或 Dreyfus 阶段。
+3. 判断校准与知识迁移：找出收回结论、缩窄适用范围，或把同一判断用于另一情境的证据。两个相似案例本身不证明存在迁移。
+4. 成长趋势：只有同领域、同类任务的前后时序证据才能讨论变化。缺少此类证据时只描述本期样本。
 
 ## 数据
 {}"#,

@@ -242,6 +242,14 @@ pub fn build_final_prompt_with_delta_and_budget(
             r#"
 
 {GROWTH_HEADING}
+### 你做得好的地方
+用具体选择、核验动作和结果说明值得保留的做法。
+### 阻力热点
+指出最值得提前介入的一处及其触发条件。
+### 技能路线图
+从已有案例写一至两条可练习的进阶能力，说明练习任务与完成判据。
+### AI 协作改进
+写清你拍板的边界、Agent 能独立做的核验、交付要带回的证据。
 ### 下一步行动
 按影响、成本和已有证据排序，给最多 3 项现在可做的行动。每项写清对应哪个案例或根因、在什么任务中改变什么、用什么结果判断有效。至少一项落在取舍或协作方式；项目修复要说明如何验证复发减少。证据只支持继续观察时，明确所需证据。{experiment_section}"#,
         )
@@ -290,6 +298,12 @@ pub fn build_final_prompt_with_delta_and_budget(
 
 ## L2 技术决策与模式
 把跨项目反复出现的决策连起来。每个模式列出至少两个独立案例和结果，解释解决了什么、取舍的代价、适用边界；单例保留为项目观察。只把明示或明确接受的判断归给用户。若证据足够，补一个技术雷达，写清工具或方案是在稳定使用、试用、评估还是暂缓，并附真实使用或决策证据。
+
+### 认知演进
+- **双环学习**：写清哪个案例沿用原规则修正做法，哪个案例因新证据改了假设、目标或判据。给出旧规则、触发证据、新规则和采纳主体。缺少执行或效果证据时写待验证；只观察到质疑时写成线索。
+- **学习深度（Bloom）与技能成长（Dreyfus）**：用实例写清在具体领域做到哪一步，如应用方法、解释机制、权衡证据或设计规则。仅在有同类前后表现时描述技能变化；禁止按模型标签评段位。
+- **判断校准与知识迁移**：有材料时写清如何调整证据口径、缩窄结论范围，或怎样把做法用到新情境；区分实际迁移与可迁移建议。
+- **成长趋势**：仅当覆盖可比且有同类任务的前后证据时讨论变化，其余只写本期能观察到什么。
 
 ## L3 阻力与根因
 按重复的机制整理阻力。追踪触发条件、实际哪里偏离、该由谁承担、出现了什么返工或损失，以及怎样提前发现。把真实案例和根因推断分开；频率仅使用输入支持且单位明确的数字。再分析 AI 协作在哪一步帮忙、在哪一步出错、用户何时介入以及结果。会话数、认知水平标签、项目数和 bug/decision 数量只描述观测，不作为能力、工时或缺陷率指标。{prescription_section}"#,
@@ -559,7 +573,7 @@ mod tests {
         assert!(prompt.contains("**检测信号**"));
         assert!(!prompt.contains("## 上期实验复查"));
         assert!(!prompt.contains("季度 OKR"));
-        assert!(!prompt.contains("Dreyfus"));
+        assert!(prompt.contains("禁止按模型标签评段位"));
     }
 
     #[test]
@@ -673,6 +687,7 @@ mod tests {
         let layers = [
             "## L1 项目事实",
             "## L2 技术决策与模式",
+            "### 认知演进",
             "## L3 阻力与根因",
             GROWTH_HEADING,
         ];
@@ -680,6 +695,17 @@ mod tests {
             assert!(prompt.find(neighbors[0]).unwrap() < prompt.find(neighbors[1]).unwrap());
         }
         assert!(prompt.contains("至少两个独立案例"));
+        for heading in [
+            "双环学习",
+            "学习深度",
+            "判断校准与知识迁移",
+            "成长趋势",
+            "技能路线图",
+            "AI 协作改进",
+        ] {
+            assert!(prompt.contains(heading));
+        }
+        assert!(prompt.contains("旧规则、触发证据、新规则和采纳主体"));
         // Prior-period friction is absent from the LLM input, so do not ask
         // it to invent a longitudinal comparison of corrections.
         assert!(!prompt.contains("## 重复纠正与返工"));
