@@ -21,7 +21,7 @@ mod source_cohort;
 mod types;
 
 pub use aggregation::{aggregate_observations, format_report, AggregationReport};
-pub use analysis_routes::{plan_routes, AnalysisRoute};
+pub use analysis_routes::{plan_routes, AnalysisRoute, CognitiveComparison};
 pub use attribution::{
     annotate_observations, SessionAttribution, SpeakerPattern, ATTRIBUTION_RULES,
 };

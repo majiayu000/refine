@@ -12,6 +12,7 @@ use chrono::{DateTime, Local, Utc};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::ops::Range;
 
 /// Shared by route and final prompts. The bracketed labels are written by
 /// refine from message roles, never by a model. They record who spoke and in
@@ -182,7 +183,7 @@ enum ObservationFacets {
 /// Speaker labels for one session projection.
 #[derive(Debug, Clone, Default)]
 pub struct SessionAttribution {
-    labels: HashMap<(String, usize), String>,
+    citations: HashMap<(String, usize), Vec<CitedMessage>>,
     observations: HashMap<String, ObservationFacets>,
 }
 
@@ -213,7 +214,7 @@ impl SessionAttribution {
                 ))
             })
             .collect();
-        let mut labels = HashMap::new();
+        let mut citations = HashMap::new();
         for facet in &stored.facets {
             let mut cited: Vec<CitedMessage> = facet
                 .message_ids
@@ -221,7 +222,7 @@ impl SessionAttribution {
                 .filter_map(|id| messages.get(id).copied())
                 .collect();
             cited.sort_by_key(|message| (message.event_time, message.id));
-            labels.insert((facet.field.clone(), facet.index), render_label(&cited));
+            citations.insert((facet.field.clone(), facet.index), cited);
         }
         let observations = stored
             .observations
@@ -236,16 +237,30 @@ impl SessionAttribution {
             })
             .collect();
         Some(Self {
-            labels,
+            citations,
             observations,
         })
     }
 
     fn label(&self, field: &str, index: usize) -> String {
-        self.labels
+        self.citations
             .get(&(field.to_string(), index))
-            .cloned()
+            .map(|messages| render_label(messages))
             .unwrap_or_else(unknown_label)
+    }
+
+    /// Use cited message times, since a conversation can continue beyond the
+    /// window where it started.
+    pub(crate) fn entry_within(&self, item_id: &str, window: &Range<DateTime<Utc>>) -> bool {
+        let Some(ObservationFacets::Entry(field, index)) = self.observations.get(item_id) else {
+            return false;
+        };
+        self.citations
+            .get(&(field.clone(), *index))
+            .and_then(|messages| messages.first().zip(messages.last()))
+            .is_some_and(|(first, last)| {
+                window.contains(&first.event_time) && window.contains(&last.event_time)
+            })
     }
 }
 

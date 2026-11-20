@@ -16,9 +16,9 @@ use refine_core::session::{
     annotate_observations, attach_experiment_review, build_final_prompt_with_delta,
     cluster_session_observation_windows, count_raw_phrase, experiment_card_action,
     experiment_card_signal, extract_experiment_card, format_data_quality_stats,
-    merge_route_results_with_budget, plan_routes, CoverageNote, DataQualityStats, ReportGuidance,
-    RouteResult, SessionAttribution, EXPERIMENT_CARD_URL, INSIGHTS_SYSTEM_PROMPT,
-    ROUTE_SYSTEM_PROMPT,
+    merge_route_results_with_budget, plan_routes, CognitiveComparison, CoverageNote,
+    DataQualityStats, ReportGuidance, RouteResult, SessionAttribution, EXPERIMENT_CARD_URL,
+    INSIGHTS_SYSTEM_PROMPT, ROUTE_SYSTEM_PROMPT,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -27,7 +27,7 @@ use tokio::sync::Semaphore;
 const DEFAULT_LLM_CONCURRENCY: usize = 4;
 const FINAL_REPORT_REQUEST_TIMEOUT_MILLIS: u64 = 300_000;
 const FINAL_REPORT_MAX_OUTPUT_TOKENS: u64 = 8_192;
-const INSIGHTS_PROMPT_IDENTITY: &str = "insights-v2:route-v6-attribution:longitudinal-report-v10";
+const INSIGHTS_PROMPT_IDENTITY: &str = "insights-v2:route-v7-attribution:longitudinal-report-v10";
 const FINAL_ROUTE_CONTEXT_CHARS: usize = 24_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,7 +265,13 @@ pub async fn handle_insights(
         );
     }
     let routes = if disposition == WindowDisposition::Analyze {
-        plan_routes(&current_cohort, previous_cohort.as_ref())
+        let comparison = CognitiveComparison::from_bounds(
+            previous_cohort.as_ref(),
+            previous_window.as_ref().and_then(|window| window.start),
+            current_window.start,
+            cutoff,
+        );
+        plan_routes(&current_cohort, comparison, &attributions)
     } else {
         Vec::new()
     };
