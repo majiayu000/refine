@@ -188,6 +188,7 @@ enum ObservationFacets {
 pub struct SessionAttribution {
     citations: HashMap<(String, usize), Vec<CitedMessage>>,
     observations: HashMap<String, ObservationFacets>,
+    latest_message_at: Option<DateTime<Utc>>,
 }
 
 impl SessionAttribution {
@@ -242,7 +243,41 @@ impl SessionAttribution {
         Some(Self {
             citations,
             observations,
+            latest_message_at: messages.values().map(|message| message.event_time).max(),
         })
+    }
+
+    pub fn latest_message_at(&self) -> Option<DateTime<Utc>> {
+        self.latest_message_at
+    }
+
+    /// Preserve decisions with a participant reply alongside end-of-session
+    /// outcomes. The inputs are labelled summary entries, not raw quotes.
+    pub fn weekly_excerpt(&self, item: &Item) -> Vec<String> {
+        let mut evidence = Vec::new();
+        if self.observations.get(item.id().as_str()) == Some(&ObservationFacets::All) {
+            let decisions = extract_section_items(item.content(), "决策");
+            if let Some(index) = (0..decisions.len()).find(|index| {
+                self.citations
+                    .get(&("decisions".into(), *index))
+                    .is_some_and(|messages| {
+                        messages.iter().any(|m| m.role == Speaker::User)
+                            && messages.iter().any(|m| m.role == Speaker::Agent)
+                    })
+            }) {
+                evidence.push(format!("有用户参与的决策摘录：{}", decisions[index]));
+                if index > 0 {
+                    evidence.push(format!("同会话相邻决策摘录：{}", decisions[index - 1]));
+                }
+            }
+        }
+        evidence.extend(
+            extract_section_items(item.content(), "进展")
+                .into_iter()
+                .rev()
+                .map(|entry| format!("进展记录：{entry}")),
+        );
+        evidence
     }
 
     fn label(&self, field: &str, index: usize) -> String {
