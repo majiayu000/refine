@@ -346,9 +346,32 @@ async fn review_tracking(
         REVIEW_SYSTEM_PROMPT,
     )
     .await?;
-    let revised = revised.trim();
-    ensure!(is_editable(revised), "跨期校核须返回正文");
-    Ok(revised.to_owned())
+    if let Some(body) = tracking_review_body(&revised) {
+        return Ok(body.to_owned());
+    }
+
+    let correction = format!(
+        "{prompt}\n\n上次回复未通过正文格式检查。请按原证据重写，只返回非空正文，不写任何 Markdown 标题。"
+    );
+    let revised = complete_part(
+        client,
+        "insights.review.tracking.repair",
+        &correction,
+        REVIEW_SYSTEM_PROMPT,
+    )
+    .await?;
+    tracking_review_body(&revised)
+        .map(str::to_owned)
+        .context("跨期校核须返回正文")
+}
+
+fn tracking_review_body(response: &str) -> Option<&str> {
+    let response = response.trim();
+    let body = match response.split_once('\n') {
+        Some((heading, body)) if heading.trim_end() == TRACKING_HEADING.trim_end() => body.trim(),
+        _ => response,
+    };
+    is_editable(body).then_some(body)
 }
 
 async fn review_report(
@@ -450,6 +473,53 @@ pub(super) async fn complete_part(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use refine_core::error::InfraResult;
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
+    struct TrackingReviewStub(Mutex<VecDeque<&'static str>>);
+
+    #[async_trait::async_trait]
+    impl LlmClient for TrackingReviewStub {
+        async fn complete(&self, _prompt: &str, _system: Option<&str>) -> InfraResult<String> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("unexpected tracking review request")
+                .to_string())
+        }
+    }
+
+    #[tokio::test]
+    async fn tracking_review_recovers_without_preserving_unreviewed_claims() {
+        let reviewed = "两期缺少同类任务的验收结果。";
+        for replies in [
+            vec!["### 跨期追踪\r\n\r\n两期缺少同类任务的验收结果。"],
+            vec!["### 跨期追踪", reviewed],
+            vec!["  ", reviewed],
+        ] {
+            let stub = Arc::new(TrackingReviewStub(Mutex::new(replies.into())));
+            let client: Arc<dyn LlmClient> = stub.clone();
+            let tracking = review_tracking(&client, "未经校核的成长结论。", "合成证据")
+                .await
+                .unwrap();
+            assert_eq!(tracking, reviewed);
+            assert!(stub.0.lock().unwrap().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn tracking_review_still_rejects_two_malformed_responses() {
+        let stub = Arc::new(TrackingReviewStub(Mutex::new(
+            vec!["### 无关标题\n错误标题。", "### 跨期追踪"].into(),
+        )));
+        let client: Arc<dyn LlmClient> = stub.clone();
+        let result = review_tracking(&client, "未经校核的成长结论。", "合成证据").await;
+        assert_eq!(result.unwrap_err().to_string(), "跨期校核须返回正文");
+        assert!(stub.0.lock().unwrap().is_empty());
+    }
 
     #[test]
     fn recent_context_keeps_late_decisions_and_results_without_inventing_attribution() {
