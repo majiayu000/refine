@@ -77,7 +77,8 @@ pub async fn run(
             ingest_quarantined,
             ingest_incomplete,
         } => {
-            let llm_client = Some(build_llm_client_from_env()?);
+            // The handler decides after loading the windows whether synthesis is needed.
+            let llm_client = refine_core::infra::build_llm_client_from_env();
             let item_store: Arc<dyn ItemRepository> = store.clone();
             let doc_store: Arc<dyn DocumentRepository> = store.clone();
             handle_insights(
