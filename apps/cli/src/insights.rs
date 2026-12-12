@@ -320,7 +320,14 @@ pub async fn handle_insights(
             &delta_summary,
         )?;
         println!("{}", persisted);
-        return persist_report(&persisted, options.all_snapshot, doc_store.as_ref()).await;
+        persist_report(&persisted, options.all_snapshot, doc_store.as_ref()).await?;
+        if options.with_prescription && !options.all_snapshot {
+            // The next rolling prescription must not review a card from before
+            // this saved period as though it came from the immediately prior one.
+            clear_latest_experiment_card(doc_store.as_ref()).await?;
+            println!("本期无新实验卡片，下期不复查更早的卡片");
+        }
+        return Ok(());
     }
 
     let client = llm_client
@@ -558,18 +565,23 @@ async fn with_signal_counts(
     format!("{card}\n\n## 确定性计数（refine 直接统计原始会话）\n{evidence}")
 }
 
+async fn clear_latest_experiment_card(doc_store: &dyn DocumentRepository) -> Result<()> {
+    if let Some(previous) = doc_store
+        .find_by_url(EXPERIMENT_CARD_URL)
+        .await
+        .context("读取旧认知假设卡片失败")?
+    {
+        doc_store
+            .delete(previous.id())
+            .await
+            .context("清除旧认知假设卡片失败")?;
+    }
+    Ok(())
+}
+
 async fn persist_experiment_card(report: &str, doc_store: &dyn DocumentRepository) -> Result<()> {
     let Some(card) = extract_experiment_card(report) else {
-        if let Some(previous) = doc_store
-            .find_by_url(EXPERIMENT_CARD_URL)
-            .await
-            .context("读取旧认知假设卡片失败")?
-        {
-            doc_store
-                .delete(previous.id())
-                .await
-                .context("清除旧认知假设卡片失败")?;
-        }
+        clear_latest_experiment_card(doc_store).await?;
         eprintln!(
             "警告: 报告缺少完整的「本周认知假设」与「本周实验」，已清除旧卡片，下周无卡片可复查"
         );
