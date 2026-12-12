@@ -76,3 +76,19 @@ test('clearing or dismissing invalidates in-flight searches', async () => {
     expect(h.state.results).toEqual([RECENT])
   }
 })
+
+test('recent and previous rows are not selectable during debounce or lookup', async () => {
+  const h = harness()
+  h.render('')
+  expect(h.state.results).toEqual([RECENT])
+  for (const [query, item] of [['alpha', A], ['beta', B]] as const) {
+    const pending = deferred<SearchResult>()
+    h.searchItems.mockReturnValueOnce(pending.promise)
+    h.render(query)
+    expect(h.state).toEqual({ results: [], searching: true })
+    vi.advanceTimersByTime(140)
+    expect(h.state).toEqual({ results: [], searching: true })
+    pending.resolve({ items: [item], total: 1 }); await flush()
+    expect(h.state).toEqual({ results: [item], searching: false })
+  }
+})

@@ -43,8 +43,10 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
       return
     }
 
+    // The previous rows must not be selectable while the new query is pending.
+    setResults([])
+    setIsSearching(true)
     const timer = setTimeout(async () => {
-      setIsSearching(true)
       try {
         const result = await api.searchItems(query, 10)
         if (active) setResults(result.items)
@@ -83,7 +85,9 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
       switch (e.key) {
         case 'ArrowDown':
           e.preventDefault()
-          setSelectedIndex((index) => Math.min(index + 1, results.length - 1))
+          if (results.length > 0) {
+            setSelectedIndex((index) => Math.min(index + 1, results.length - 1))
+          }
           break
         case 'ArrowUp':
           e.preventDefault()
@@ -193,6 +197,8 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
                       )
                     })}
                   </>
+                ) : isSearching ? (
+                  <p role="status" className="py-12 text-center text-sm text-slate-500">正在搜索…</p>
                 ) : (
                   <div className="py-12 text-center text-slate-500">
                     <p className="text-sm font-medium text-slate-700">没有找到匹配结果</p>
