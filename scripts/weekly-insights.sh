@@ -63,21 +63,27 @@ INGEST_STATUS_ARGS=()
 if "$REFINE_BIN" ingest-sessions --latest "$REFINE_INGEST_LATEST" 2>&1 | tee "$ingest_output"; then
   log "Step 1: ingest-sessions completed successfully"
   INGEST_STATUS_ARGS=(--ingest-failed 0 --ingest-quarantined 0)
-elif grep -q '摄入不完整' "$ingest_output"; then
+else
+  # Only the CLI's final top-level error describes this run. Earlier diagnostics
+  # (or even a filename) can mention a previous partial ingest and its counts.
+  ingest_error="$(grep '^Error: ' "$ingest_output" | tail -n 1 || true)"
+  case "$ingest_error" in
+    "Error: 摄入不完整"|"Error: 摄入不完整:"*|"Error: 摄入不完整："*|"Error: 摄入不完整（"*) ;;
+    *)
+      log "ERROR: ingest-sessions failed; refusing to generate derived insights"
+      exit 1
+      ;;
+  esac
   # The run finished; some sessions failed or were quarantined and resume next
   # time. The rest are stored, so the weekly report still goes out and says
   # that collection is incomplete.
   log "WARNING: ingest-sessions finished incomplete; continuing with stored observations"
-  incomplete_line="$(grep -o '摄入不完整: 瞬态失败 [0-9][0-9]*, 本次相关隔离 [0-9][0-9]*' "$ingest_output" | tail -n 1 || true)"
-  if [[ "$incomplete_line" =~ 瞬态失败\ ([0-9]+),\ 本次相关隔离\ ([0-9]+) ]]; then
+  if [[ "$ingest_error" =~ ^Error:\ 摄入不完整:\ 瞬态失败\ ([0-9]+),\ 本次相关隔离\ ([0-9]+) ]]; then
     INGEST_STATUS_ARGS=(--ingest-failed "${BASH_REMATCH[1]}" --ingest-quarantined "${BASH_REMATCH[2]}")
   else
     log "WARNING: could not read ingest failure counts; the report will still state incomplete collection"
     INGEST_STATUS_ARGS=(--ingest-incomplete)
   fi
-else
-  log "ERROR: ingest-sessions failed; refusing to generate derived insights"
-  exit 1
 fi
 
 # Step 2: 生成当前 7 天与前一等长 7 天的 delta 处方报告。
