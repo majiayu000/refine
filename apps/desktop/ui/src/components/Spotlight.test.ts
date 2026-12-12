@@ -92,3 +92,27 @@ test('recent and previous rows are not selectable during debounce or lookup', as
     expect(h.state).toEqual({ results: [item], searching: false })
   }
 })
+
+test('only the current opening can focus the input after the delay', () => {
+  const block = source.match(/useEffect\(\(\) => \{(\s+if \(isOpen\) \{[\s\S]*?)\n  \}, \[isOpen\]\)/)
+  if (!block) throw new Error('Spotlight open effect was not found')
+  const run = new Function('isOpen', 'inputRef', 'setQuery', 'setSelectedIndex', block[1])
+  const focus = vi.fn()
+  const inputRef = { current: { focus } }
+  const open = () => run(true, inputRef, vi.fn(), vi.fn())
+
+  const close = open()
+  vi.advanceTimersByTime(20)
+  close?.()
+  const closeAgain = open()
+  vi.advanceTimersByTime(49)
+  expect(focus).not.toHaveBeenCalled()
+  vi.advanceTimersByTime(1)
+  expect(focus).toHaveBeenCalledTimes(1)
+  closeAgain?.()
+
+  const unmount = open()
+  unmount?.()
+  vi.advanceTimersByTime(50)
+  expect(focus).toHaveBeenCalledTimes(1)
+})
