@@ -342,21 +342,38 @@ fn truncate_component(text: &str, max_chars: usize) -> String {
 pub const EXPERIMENT_CARD_URL: &str = "insights-v2://experiment/latest";
 
 const CARD_START: &str = "## 本周认知假设";
-const CARD_END: &str = "## 稳定基线";
 
 /// The hypothesis + experiment sections of a weekly report, carried into the
 /// next week's prompt for review. `None` when the report has no card.
 pub fn extract_experiment_card(report: &str) -> Option<String> {
     let lines: Vec<&str> = report.lines().collect();
     let start = lines.iter().position(|line| line.trim() == CARD_START)?;
-    let rest = &lines[start..];
-    let end = rest
-        .iter()
-        .position(|line| line.trim() == CARD_END)
-        .unwrap_or(rest.len());
-    let card = &rest[..end];
-    card.iter().position(|line| line.trim() == "## 本周实验")?;
-    Some(card.join("\n").trim().to_string())
+    let hypothesis = &lines[start + 1..];
+    // A new peer heading ends each section, even when the model omits the
+    // usual baseline heading. Never pull an unrelated action into next week.
+    let is_heading = |line: &&str| {
+        let line = line.trim_start();
+        line.starts_with("## ") || line.starts_with("# ")
+    };
+    let experiment = hypothesis.iter().position(is_heading)?;
+    if hypothesis[experiment].trim() != "## 本周实验"
+        || !hypothesis[..experiment]
+            .iter()
+            .any(|line| !line.trim().is_empty())
+    {
+        return None;
+    }
+    let body = &hypothesis[experiment + 1..];
+    let end = body.iter().position(is_heading).unwrap_or(body.len());
+    if !body[..end].iter().any(|line| !line.trim().is_empty()) {
+        return None;
+    }
+    Some(
+        lines[start..start + experiment + 2 + end]
+            .join("\n")
+            .trim()
+            .to_string(),
+    )
 }
 
 /// The value of a `- **label**: value` bullet in an experiment card.
@@ -576,6 +593,30 @@ mod tests {
         assert!(!card.contains("稳定基线"));
         assert!(!card.contains("上周假设复查"));
         assert!(extract_experiment_card("# 旧格式报告\n## 成长处方").is_none());
+    }
+
+    #[test]
+    fn experiment_card_rejects_empty_or_disconnected_sections() {
+        for report in [
+            "## 本周认知假设\n  \n## 本周实验\n- **做法**: B",
+            "## 本周认知假设\n- **假设**: A\n## 本周实验\n",
+            "## 本周认知假设\nA\n## 本周实验\n  \n## 本期变化\n- **做法**: unrelated",
+            "## 本周认知假设\nA\n## 本期变化\nB\n## 本周实验\nC",
+        ] {
+            assert!(extract_experiment_card(report).is_none(), "{report}");
+        }
+    }
+
+    #[test]
+    fn experiment_card_stops_before_other_sections_without_a_baseline() {
+        let card = "## 本周认知假设\nA\n## 本周实验\n### 步骤\n- **做法**: B";
+        for next in ["## 本期变化", "# 附录"] {
+            let report = format!("{card}\n\n{next}\n- **检测信号**: `other`");
+            let extracted = extract_experiment_card(&report).unwrap();
+            assert_eq!(extracted, card);
+            assert_eq!(experiment_card_action(&extracted).as_deref(), Some("B"));
+            assert_eq!(experiment_card_signal(&extracted), None);
+        }
     }
 
     #[test]
