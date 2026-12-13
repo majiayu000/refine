@@ -72,6 +72,51 @@ test('an old pagination response cannot append after a list refresh', async () =
   expect(useStore.getState().isLoadingMore).toBe(false)
 })
 
+test('an obsolete page failure cannot stop the new load at the same cursor', async () => {
+  const old = deferred<ItemListResult>()
+  const current = deferred<ItemListResult>()
+  api.getItems.mockReturnValueOnce(old.promise).mockResolvedValueOnce(page([B], 1))
+    .mockReturnValueOnce(current.promise)
+  const { useStore } = await import('./store')
+  useStore.setState({ items: [A], nextCursor: 1, listStatus: 'ready' })
+  const older = useStore.getState().loadMoreItems()
+  await useStore.getState().loadItems()
+  const newer = useStore.getState().loadMoreItems()
+  old.reject(new Error('obsolete'))
+  await older
+  expect(useStore.getState()).toMatchObject({ items: [B], isLoadingMore: true, loadMoreFailed: false })
+  current.resolve(page([A]))
+  await newer
+  expect(useStore.getState().items).toEqual([B, A])
+})
+
+test.each(['search', 'clear', 'spotlight'])('%s dismisses current and late pagination errors', async (action) => {
+  const late = deferred<ItemListResult>()
+  api.getItems.mockRejectedValueOnce(new Error('offline')).mockReturnValueOnce(late.promise)
+  api.searchItems.mockResolvedValue({ items: [B], total: 1 })
+  const { useStore } = await import('./store')
+  useStore.setState({ items: [A], nextCursor: 1, listStatus: 'ready' })
+  const { loadMoreItems, search, setSpotlightOpen } = useStore.getState()
+  const changeSearch = async () => {
+    if (action === 'spotlight') {
+      setSpotlightOpen(true)
+      setSpotlightOpen(false)
+    } else {
+      await search(action === 'clear' ? '' : 'query')
+    }
+  }
+  await loadMoreItems()
+  expect(useStore.getState().loadMoreFailed).toBe(true)
+  await changeSearch()
+  expect(useStore.getState().loadMoreFailed).toBe(false)
+  const pending = loadMoreItems()
+  await changeSearch()
+  late.reject(new Error('obsolete'))
+  await pending
+  expect(useStore.getState()).toMatchObject({ items: [A], nextCursor: 1, isLoadingMore: false, loadMoreFailed: false })
+  expect(api.getItems).toHaveBeenCalledTimes(2)
+})
+
 test('search commits only the current query, including clearing the query', async () => {
   const older = deferred<SearchResult>()
   const newer = deferred<SearchResult>()

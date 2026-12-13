@@ -105,3 +105,33 @@ test('a deletion warning owns the refresh button until dismissed', async () => {
   clearDeleteFeedback()
   expect(renderToStaticMarkup(<App />)).toContain('重新加载')
 })
+
+test('a failed next page keeps the list usable and retries only that cursor', async () => {
+  const { loadItems, loadMoreItems, selectItem } = useStore.getState()
+  const next = { ...target, id: 'c', title: 'Next item' }
+  getItems.mockResolvedValueOnce({ items: [target], total: 2, nextCursor: 1 })
+    .mockRejectedValueOnce(new Error('fixture/private-path'))
+    .mockResolvedValueOnce({ items: [next], total: 2, nextCursor: null })
+
+  await loadItems()
+  selectItem(target)
+  await loadMoreItems()
+  const failed = renderToStaticMarkup(<App />)
+  expect(failed).toContain('role="alert"')
+  expect(failed).toContain('下一页加载失败')
+  expect(failed).toContain('重试加载下一页')
+  expect(failed).toContain('Selected body')
+  expect(failed).not.toContain('private-path')
+  expect(failed).not.toContain('重新加载')
+  expect(useStore.getState()).toMatchObject({ listStatus: 'ready', items: [target], totalItems: 2, nextCursor: 1 })
+  expect(getItems).toHaveBeenCalledTimes(2)
+
+  const retry = loadMoreItems()
+  expect(renderToStaticMarkup(<App />)).not.toContain('下一页加载失败')
+  await retry
+  expect(getItems.mock.calls.map(([params]) => params.cursor)).toEqual([0, 1, 1])
+  expect(useStore.getState().items).toEqual([target, next])
+  const done = renderToStaticMarkup(<App />)
+  expect(done).toContain('已全部加载')
+  expect(done).not.toContain('重试加载下一页')
+})

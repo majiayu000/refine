@@ -6,6 +6,8 @@ const PAGE_SIZE = 50
 const api = getApiClient()
 let loadItemsRequest = 0
 let searchRequest = 0
+// A new search dismisses pagination notices without discarding a valid page.
+let pageNoticeVersion = 0
 
 export type DeleteItemOutcome =
   | { status: 'deleted' | 'not_found'; refreshed: boolean }
@@ -30,6 +32,7 @@ interface AppState {
   listStatus: 'initial' | 'ready' | 'failed'
   isLoading: boolean
   isLoadingMore: boolean
+  loadMoreFailed: boolean
   isSpotlightOpen: boolean
   deletingItemId: string | null
   deleteFeedback: DeleteFeedback | null
@@ -58,13 +61,14 @@ export const useStore = create<AppState>((set, get) => ({
   listStatus: 'initial',
   isLoading: false,
   isLoadingMore: false,
+  loadMoreFailed: false,
   isSpotlightOpen: false,
   deletingItemId: null,
   deleteFeedback: null,
 
   loadItems: async () => {
     const request = ++loadItemsRequest
-    set({ isLoading: true, isLoadingMore: false })
+    set({ isLoading: true, isLoadingMore: false, loadMoreFailed: false })
     try {
       const result = await api.getItems({ cursor: 0, limit: PAGE_SIZE })
       if (request !== loadItemsRequest) return false
@@ -91,7 +95,8 @@ export const useStore = create<AppState>((set, get) => ({
     }
 
     const request = loadItemsRequest
-    set({ isLoadingMore: true })
+    const notice = pageNoticeVersion
+    set({ isLoadingMore: true, loadMoreFailed: false })
     try {
       const result = await api.getItems({ cursor: nextCursor, limit: PAGE_SIZE })
       if (request !== loadItemsRequest) return
@@ -105,10 +110,12 @@ export const useStore = create<AppState>((set, get) => ({
           isLoadingMore: false,
         }
       })
-    } catch (error) {
+    } catch {
       if (request !== loadItemsRequest) return
-      console.error('加载更多失败:', error)
-      set({ isLoadingMore: false })
+      set({
+        isLoadingMore: false,
+        loadMoreFailed: notice === pageNoticeVersion && !get().isSpotlightOpen,
+      })
     }
   },
 
@@ -121,7 +128,8 @@ export const useStore = create<AppState>((set, get) => ({
 
   search: async (query) => {
     const request = ++searchRequest
-    set({ searchQuery: query })
+    pageNoticeVersion += 1
+    set({ searchQuery: query, loadMoreFailed: false })
     if (!query.trim()) {
       set({ searchResults: [] })
       return
@@ -167,6 +175,7 @@ export const useStore = create<AppState>((set, get) => ({
           nextCursor: state.nextCursor === null ? null : Math.max(0, state.nextCursor - (wasLoaded ? 1 : 0)),
           isLoading: false,
           isLoadingMore: false,
+          loadMoreFailed: false,
           deleteFeedback: { kind: 'success' as const, message },
         }
       })
@@ -187,6 +196,8 @@ export const useStore = create<AppState>((set, get) => ({
   clearDeleteFeedback: () => set({ deleteFeedback: null }),
 
   setSpotlightOpen: (open) => {
-    set({ isSpotlightOpen: open })
+    if (get().isSpotlightOpen === open) return
+    pageNoticeVersion += 1
+    set({ isSpotlightOpen: open, loadMoreFailed: false })
   },
 }))
