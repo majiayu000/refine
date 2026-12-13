@@ -29,6 +29,7 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
   const [selectedIndex, setSelectedIndex] = useState(0)
   const [searchStatus, setSearchStatus] = useState<'idle' | 'searching' | 'failed'>('idle')
   const [retryCount, setRetryCount] = useState(0)
+  const failedSearch = useRef<{ api: typeof api; query: string; retryCount: number } | null>(null)
   const isSearching = searchStatus === 'searching'
   const inputRef = useRef<HTMLInputElement>(null)
   const { selectItem, items } = useStore()
@@ -39,6 +40,14 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
   }
 
   useEffect(() => {
+    // List snapshots still invalidate live hits (e.g. after a delete), but
+    // they are not a retry of a failed search. Only remember this attempt.
+    const failed = failedSearch.current
+    if (isOpen && failed && failed.api === api && failed.query === query && failed.retryCount === retryCount) {
+      return
+    }
+    failedSearch.current = null
+
     let active = true
     if (!isOpen) {
       setSearchStatus('idle')
@@ -61,7 +70,9 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
         setSearchStatus('idle')
       } catch {
         // An unavailable service is not a successful search with zero matches.
-        if (active) setSearchStatus('failed')
+        if (!active) return
+        failedSearch.current = { api, query, retryCount }
+        setSearchStatus('failed')
       }
     }, 140)
 
