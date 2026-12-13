@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Item, SearchResult } from '../lib/api/types'
+import { spotlightRecent } from '../lib/spotlight-recent'
 
 // Exercise the exact effect body without adding a DOM renderer dependency.
 const source = readFileSync(new URL('./Spotlight.tsx', import.meta.url), 'utf8')
 const match = source.match(/useEffect\(\(\) => \{([\s\S]*?)\n  \}, \[api, query, items, isOpen, retryCount\]\)/)
 if (!match) throw new Error('Spotlight search effect was not found')
-const effect = new Function('api', 'query', 'items', 'isOpen', 'retryCount', 'failedSearch', 'setResults', 'setSearchStatus', 'setTimeout', 'clearTimeout', match[1])
+const effect = new Function('api', 'query', 'items', 'isOpen', 'retryCount', 'failedSearch', 'setMatches', 'setSearchStatus', 'setTimeout', 'clearTimeout', match[1])
 const item = (id: string): Item => ({ id, item_type: 'knowledge', title: id, summary: '', content: '', tags: [], created_at: '2026-01-01T00:00:00Z' })
 const A = item('a')
 const B = item('b')
@@ -27,8 +28,9 @@ function harness() {
     state, searchItems,
     render(query: string, isOpen = true, { items = [RECENT], retryCount = 0, client = api } = {}) {
       cleanup?.()
+      const recent = isOpen ? spotlightRecent(query, { items, isLoading: false, listStatus: 'ready' }) : null
       cleanup = effect(client, query, items, isOpen, retryCount, failedSearch,
-        (value: Item[]) => { state.results = value },
+        (matches: Item[]) => { state.results = recent?.rows ?? matches },
         (value: typeof state.status) => { state.status = value }, setTimeout, clearTimeout)
     },
   }
@@ -36,6 +38,22 @@ function harness() {
 const flush = async () => { await Promise.resolve(); await Promise.resolve() }
 beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.useRealTimers() })
+
+test('whitespace shows the first six recent rows without a lookup, but real queries ignore list notices', () => {
+  const h = harness()
+  const items = Array.from({ length: 8 }, (_, index) => item(String(index)))
+  for (const query of ['', ' ', '\t', '\u00a0', '\u3000', '\ufeff']) {
+    h.render(query, true, { items })
+    vi.advanceTimersByTime(1_000)
+    expect(h.state).toEqual({ results: items.slice(0, 6), status: 'idle' })
+  }
+  expect(h.searchItems).not.toHaveBeenCalled()
+  for (const listStatus of ['initial', 'ready', 'failed'] as const) {
+    for (const isLoading of [true, false]) {
+      expect(spotlightRecent(' 词 ', { items, listStatus, isLoading })).toBeNull()
+    }
+  }
+})
 
 test('a superseded success cannot replace current results', async () => {
   const h = harness()
