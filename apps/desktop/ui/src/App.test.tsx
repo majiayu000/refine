@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, test, vi } from 'vitest'
 import App from './App'
+import { Spotlight } from './components/Spotlight'
 import type { Item } from './lib/api/types'
 import { useStore } from './lib/store'
 
@@ -150,4 +151,53 @@ test('a failed next page keeps the list usable and retries only that cursor', as
   const done = renderToStaticMarkup(<App />)
   expect(done).toContain('已全部加载')
   expect(done).not.toContain('重试加载下一页')
+})
+
+const renderSpotlight = () => renderToStaticMarkup(<Spotlight isOpen onClose={() => {}} />)
+
+test('a blank Spotlight distinguishes a pending list, a failure and a confirmed empty page', async () => {
+  const { loadItems } = useStore.getState()
+  expect(renderSpotlight()).toContain('最近条目尚未加载')
+  getItems.mockRejectedValueOnce(new Error('fixture/private-path'))
+    .mockResolvedValueOnce({ items: [], total: 0, nextCursor: null })
+
+  const pending = loadItems()
+  expect(renderSpotlight()).toContain('正在加载最近条目')
+  await pending
+  const failed = renderSpotlight()
+  expect(failed).toContain('最近条目加载失败')
+  expect(failed).not.toContain('private-path')
+  expect(failed).not.toContain('重新搜索')
+  expect(failed).not.toContain('没有找到匹配结果')
+
+  const retry = loadItems()
+  expect(renderSpotlight()).toContain('正在加载最近条目')
+  await retry
+  const empty = renderSpotlight()
+  expect(empty).toContain('暂无最近条目')
+  expect(empty).not.toContain('没有找到匹配结果')
+  expect(getItems).toHaveBeenCalledTimes(2)
+})
+
+test('a failed refresh marks the first six recent rows as stale until recovery', async () => {
+  const { loadItems } = useStore.getState()
+  const items = Array.from({ length: 7 }, (_, i) => ({ ...target, id: String(i), title: 'Recent-' + i }))
+  useStore.setState({ items, listStatus: 'ready' })
+  getItems.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ items: [target], total: 1, nextCursor: null })
+  const pending = loadItems()
+  const loading = renderSpotlight()
+  expect(loading).toContain('正在刷新最近条目')
+  expect(loading).toContain('Recent-5')
+  expect(loading).not.toContain('Recent-6')
+  await pending
+  const stale = renderSpotlight()
+  expect(stale).toContain('最近条目可能不是最新的')
+  expect(stale).toContain('Recent-0')
+  expect(stale).not.toContain('搜索结果')
+
+  await loadItems()
+  const fresh = renderSpotlight()
+  expect(fresh).toContain('最近条目')
+  expect(fresh).not.toContain('Recent-0')
+  expect(fresh).not.toContain('刷新失败')
 })

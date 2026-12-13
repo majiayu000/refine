@@ -12,6 +12,7 @@ import {
   Search,
 } from 'lucide-react'
 import { useStore } from '../lib/store'
+import { spotlightRecent } from '../lib/spotlight-recent'
 import { cn } from '../lib/utils'
 import { getApiClient } from '../lib/api/client'
 import type { Item } from '../lib/api/types'
@@ -25,14 +26,16 @@ interface SpotlightProps {
 export function Spotlight({ isOpen, onClose }: SpotlightProps) {
   const api = getApiClient()
   const [query, setQuery] = useState('')
-  const [results, setResults] = useState<Item[]>([])
+  const [matches, setMatches] = useState<Item[]>([])
   const [selectedIndex, setSelectedIndex] = useState(0)
   const [searchStatus, setSearchStatus] = useState<'idle' | 'searching' | 'failed'>('idle')
   const [retryCount, setRetryCount] = useState(0)
   const failedSearch = useRef<{ api: typeof api; query: string; retryCount: number } | null>(null)
-  const isSearching = searchStatus === 'searching'
   const inputRef = useRef<HTMLInputElement>(null)
-  const { selectItem, items } = useStore()
+  const { selectItem, items, isLoading, listStatus } = useStore()
+  const recent = isOpen ? spotlightRecent(query, { items, isLoading, listStatus }) : null
+  const results = recent?.rows ?? matches
+  const isSearching = !recent && searchStatus === 'searching'
 
   const retrySearch = () => {
     inputRef.current?.focus()
@@ -54,19 +57,19 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
       return
     }
     if (!query.trim()) {
-      setResults(items.slice(0, 6))
+      setMatches([])
       setSearchStatus('idle')
       return
     }
 
     // The previous rows must not be selectable while the new query is pending.
-    setResults([])
+    setMatches([])
     setSearchStatus('searching')
     const timer = setTimeout(async () => {
       try {
         const result = await api.searchItems(query, 10)
         if (!active) return
-        setResults(result.items)
+        setMatches(result.items)
         setSearchStatus('idle')
       } catch {
         // An unavailable service is not a successful search with zero matches.
@@ -176,10 +179,15 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
               </div>
 
               <div className="max-h-80 overflow-y-auto py-2">
+                {recent?.notice && (
+                  <p role="status" className={cn('px-4 text-center text-sm text-slate-600', results.length ? 'py-2' : 'py-12')}>
+                    {recent.notice}
+                  </p>
+                )}
                 {results.length > 0 ? (
                   <>
                     <div className="px-4 py-1 text-[11px] font-semibold uppercase tracking-[0.15em] text-slate-500 md:px-5">
-                      {query ? '搜索结果' : '最近条目'}
+                      {recent ? '最近条目' : '搜索结果'}
                     </div>
 
                     {results.map((item, index) => {
@@ -219,7 +227,7 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
                       )
                     })}
                   </>
-                ) : isSearching ? (
+                ) : recent ? null : isSearching ? (
                   <p role="status" className="py-12 text-center text-sm text-slate-500">正在搜索…</p>
                 ) : searchStatus === 'failed' ? (
                   <div className="py-12 text-center text-slate-600">
