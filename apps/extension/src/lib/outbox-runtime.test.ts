@@ -70,6 +70,55 @@ function runtime(
 }
 
 describe('OutboxRuntime', () => {
+  test('reclaims expired sent payloads before a storage-limited capture', async () => {
+    const storage = memoryStorage()
+    const service = runtime(storage, async () => ({ success: true, conversationId: 'accepted' }))
+    await service.enqueue(payload('old'))
+    await service.requestFlush(false)
+    const persisted = storage.current()
+    persisted.outbox[0]!.updatedAt -= 24 * 60 * 60 * 1_000 + 1
+    await storage.save(persisted)
+
+    const save = storage.save
+    storage.save = async (snapshot) => {
+      if (snapshot.outbox.length > 1) throw new Error('storage full')
+      await save(snapshot)
+    }
+    const item = await service.enqueue(payload('new'))
+    const snapshot = storage.current()
+    expect(snapshot.outbox).toEqual([item])
+    expect(snapshot.stats).toEqual({ totalItems: 1, todayExtracted: 2 })
+    expect(snapshot.syncState).toEqual(persisted.syncState)
+  })
+
+  test('an idle flush prunes only expired sent rows and avoids no-op writes', async () => {
+    const storage = memoryStorage()
+    const service = runtime(storage, async () => ({ success: true }))
+    const seed = await service.enqueue(payload('seed'))
+    const cutoff = seed.updatedAt - 24 * 60 * 60 * 1_000
+    const waiting: OutboxItem[] = [
+      { ...seed, id: 'fresh', status: 'sent', updatedAt: cutoff },
+      { ...seed, id: 'pending', updatedAt: cutoff - 1, nextAttemptAt: 20_000 },
+      { ...seed, id: 'failed', status: 'failed', updatedAt: cutoff - 1, nextAttemptAt: 20_000 },
+      { ...seed, id: 'active', status: 'syncing', syncLeaseId: 'lease' },
+    ]
+    const before = storage.current()
+    await storage.save({
+      ...before,
+      outbox: [{ ...seed, id: 'expired', status: 'sent', updatedAt: cutoff - 1 }, ...waiting],
+    })
+    let writes = 0
+    const save = storage.save
+    storage.save = async (snapshot) => {
+      writes += 1
+      await save(snapshot)
+    }
+    await service.requestFlush(false)
+    await service.requestFlush(false)
+    expect(storage.current()).toEqual({ ...before, outbox: waiting })
+    expect(writes).toBe(1)
+  })
+
   test('preserves an enqueue while an older upload is paused and counts success once', async () => {
     const storage = memoryStorage()
     const uploadStarted = deferred<void>()
