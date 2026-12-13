@@ -131,6 +131,63 @@ describe('OutboxRuntime', () => {
     expect(snapshot.outbox).toEqual(outbox)
   })
 
+  test('keeps a full legacy store usable and restores the date when space returns', async () => {
+    for (const message of ['Resource::kQuotaBytes quota exceeded', 'QUOTA_BYTES quota exceeded']) {
+      const storage = memoryStorage()
+      const service = runtime(storage, async () => ({ success: true }))
+      const save = storage.save
+      let writes = 0
+      storage.save = async (snapshot) => {
+        writes += 1
+        if (snapshot.stats.todayDate) throw new Error(message)
+        await save(snapshot)
+      }
+      await service.initialize()
+      await service.requestFlush(false)
+      expect(writes).toBe(2)
+      await service.enqueue(payload('offline'))
+      await service.requestFlush(false)
+      await service.initialize()
+      const { stats, outbox } = storage.current()
+      expect(stats).toEqual({ todayExtracted: 1, totalItems: 1 })
+      expect(outbox[0]?.status).toBe('sent')
+      storage.save = save
+      await service.initialize()
+      expect(storage.current().stats).toEqual({ ...stats, todayDate: new Date(10_000).toDateString() })
+    }
+  })
+
+  test('does not retry other errors or discard a date needed for expired receipts', async () => {
+    const storage = memoryStorage()
+    const service = runtime(storage, async () => ({ success: true }))
+    await service.enqueue(payload('saved'))
+    const save = storage.save
+    for (const [message, expired] of [
+      ['storage unavailable', false],
+      ['Resource::kQuotaBytesPerItem quota exceeded', false],
+      ['Resource::kQuotaBytes quota exceeded', true],
+    ] as const) {
+      const before = storage.current()
+      if (expired) before.stats.todayExtracted += 1
+      await save(before)
+      const error = new Error(message)
+      let calls = 0
+      storage.save = async () => {
+        calls += 1
+        throw error
+      }
+      let failure: unknown
+      try {
+        await service.enqueue(payload('new'))
+      } catch (cause) {
+        failure = cause
+      }
+      expect(failure).toBe(error)
+      expect(calls).toBe(1)
+      expect(storage.current()).toEqual(before)
+    }
+  })
+
   test('reclaims expired sent payloads before a storage-limited capture', async () => {
     const storage = memoryStorage()
     const service = runtime(storage, async () => ({ success: true, conversationId: 'accepted' }))

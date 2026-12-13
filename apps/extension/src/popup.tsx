@@ -126,7 +126,8 @@ async function readStoredStats(): Promise<Stats> {
   const stats = storage.stats as Partial<Stats> | undefined
   return {
     totalItems: typeof stats?.totalItems === 'number' ? stats.totalItems : 0,
-    todayExtracted: typeof stats?.todayExtracted === 'number' && stats.todayDate === new Date().toDateString()
+    todayExtracted: typeof stats?.todayExtracted === 'number' &&
+      (!stats.todayDate || stats.todayDate === new Date().toDateString())
       ? stats.todayExtracted
       : 0,
   }
