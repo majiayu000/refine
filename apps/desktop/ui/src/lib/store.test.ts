@@ -11,8 +11,9 @@ vi.mock('./api/client', () => ({ getApiClient: () => api }))
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => { resolve = done })
-  return { promise, resolve }
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
 }
 const item = (id: string): Item => ({ id, item_type: 'knowledge', title: id, summary: '', content: '', tags: [], created_at: '2026-01-01T00:00:00Z' })
 const A = item('a')
@@ -37,6 +38,21 @@ test('a superseded list response cannot replace a newer snapshot', async () => {
   expect(await first).toBe(false)
   expect(useStore.getState().items).toEqual([B])
   expect(useStore.getState().isLoading).toBe(false)
+})
+
+test.each([false, true])('a late first page cannot change the latest load outcome (failed: %s)', async (failed) => {
+  const stale = deferred<ItemListResult>()
+  api.getItems.mockReturnValueOnce(stale.promise)
+  if (failed) api.getItems.mockRejectedValueOnce(new Error('offline'))
+  else api.getItems.mockResolvedValueOnce(page([B]))
+  const { useStore } = await import('./store')
+  const older = useStore.getState().loadItems()
+  expect(await useStore.getState().loadItems()).toBe(!failed)
+  if (failed) stale.resolve(page([A]))
+  else stale.reject(new Error('obsolete'))
+  expect(await older).toBe(false)
+  expect(useStore.getState().listStatus).toBe(failed ? 'failed' : 'ready')
+  expect(useStore.getState().items).toEqual(failed ? [] : [B])
 })
 
 test('an old pagination response cannot append after a list refresh', async () => {

@@ -27,6 +27,7 @@ interface AppState {
   view: 'items' | 'commit'
   searchQuery: string
   searchResults: Item[]
+  listStatus: 'initial' | 'ready' | 'failed'
   isLoading: boolean
   isLoadingMore: boolean
   isSpotlightOpen: boolean
@@ -54,6 +55,7 @@ export const useStore = create<AppState>((set, get) => ({
   view: 'items',
   searchQuery: '',
   searchResults: [],
+  listStatus: 'initial',
   isLoading: false,
   isLoadingMore: false,
   isSpotlightOpen: false,
@@ -70,20 +72,21 @@ export const useStore = create<AppState>((set, get) => ({
         items: result.items,
         totalItems: result.total,
         nextCursor: result.nextCursor,
+        listStatus: 'ready',
         isLoading: false,
       })
       return true
-    } catch (error) {
+    } catch {
       if (request !== loadItemsRequest) return false
-      console.error('加载失败:', error)
-      set({ isLoading: false, isLoadingMore: false })
+      // Retain the last snapshot, not the adapter's error or a fabricated empty page.
+      set({ listStatus: 'failed', isLoading: false, isLoadingMore: false })
       return false
     }
   },
 
   loadMoreItems: async () => {
-    const { isLoading, isLoadingMore, nextCursor } = get()
-    if (isLoading || isLoadingMore || nextCursor == null) {
+    const { isLoading, isLoadingMore, nextCursor, listStatus } = get()
+    if (isLoading || isLoadingMore || nextCursor == null || listStatus === 'failed') {
       return
     }
 
