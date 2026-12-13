@@ -83,6 +83,8 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
+      // Leave candidate selection and confirmation to the IME, including its final 229 keydown.
+      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
       switch (e.key) {
         case 'ArrowDown':
           e.preventDefault()

@@ -116,3 +116,52 @@ test('only the current opening can focus the input after the delay', () => {
   vi.advanceTimersByTime(50)
   expect(focus).toHaveBeenCalledTimes(1)
 })
+
+// Exercise the actual input and window handlers: an Escape ignored by the
+// input still bubbles to App. No native IME or DOM is required for this check.
+const appSource = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8')
+const inputBody = source.match(/\(e: React\.KeyboardEvent\) => \{([\s\S]*?)\n    \},\n/)
+const windowBody = appSource.match(/const handleKeyDown = \(e: KeyboardEvent\) => \{([\s\S]*?)\n    \}\n/)
+if (!inputBody || !windowBody) throw new Error('Spotlight keyboard handlers were not found')
+const inputKey = new Function('e', 'results', 'selectedIndex', 'setSelectedIndex', 'selectItem', 'onClose', inputBody[1])
+const windowKey = new Function('e', 'setSpotlightOpen', windowBody[1])
+
+function press(key: string, options: Partial<KeyboardEvent> = {}) {
+  const actions: string[] = []
+  const preventDefault = () => actions.push('prevent')
+  const nativeEvent = { key, preventDefault, ...options }
+  inputKey({ key, nativeEvent, preventDefault }, [A, B, RECENT], 1,
+    (change: (index: number) => number) => actions.push('index:' + change(1)),
+    (row: Item) => actions.push('select:' + row.id), () => actions.push('close'))
+  windowKey(nativeEvent, (open: boolean) => actions.push('open:' + open))
+  return actions
+}
+
+test('composition keys stay with the IME, including a final keydown marked only by 229', () => {
+  for (const options of [{ isComposing: true }, { isComposing: false, keyCode: 229 }]) {
+    for (const key of ['Enter', 'ArrowUp', 'ArrowDown', 'Escape']) {
+      expect(press(key, options)).toEqual([])
+    }
+    expect(press('k', { ...options, metaKey: true })).toEqual([])
+    expect(press('k', { ...options, ctrlKey: true })).toEqual([])
+  }
+})
+
+test('normal selection, navigation, dismissal and global shortcuts still work', () => {
+  expect(press('Enter', { isComposing: false, keyCode: 13 })).toEqual(['prevent', 'select:b', 'close'])
+  expect(press('ArrowUp')).toEqual(['prevent', 'index:0'])
+  expect(press('ArrowDown')).toEqual(['prevent', 'index:2'])
+  expect(press('Escape')).toContain('close')
+  expect(press('Escape')).toContain('open:false')
+  expect(press('k', { metaKey: true })).toEqual(['prevent', 'open:true'])
+  expect(press('k', { ctrlKey: true })).toEqual(['prevent', 'open:true'])
+  expect(press('k')).toEqual([])
+})
+
+test('the first normal Enter or Escape after composition is not swallowed', () => {
+  for (const key of ['Enter', 'Escape']) {
+    expect(press(key, { isComposing: true })).toEqual([])
+    expect(press(key, { isComposing: false, keyCode: 229 })).toEqual([])
+    expect(press(key, { isComposing: false, keyCode: key === 'Enter' ? 13 : 27 })).toContain('close')
+  }
+})
