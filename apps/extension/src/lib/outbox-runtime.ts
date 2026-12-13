@@ -77,6 +77,8 @@ export class OutboxRuntime {
 
     return this.mutationQueue.run(async () => {
       const snapshot = await this.options.storage.load()
+      // Reclaim expired receipts before this capture has to fit in storage.
+      snapshot.outbox = this.prune(snapshot.outbox)
       snapshot.outbox.push(item)
       snapshot.stats.todayExtracted += 1
       await this.options.storage.save(snapshot)
@@ -129,7 +131,11 @@ export class OutboxRuntime {
     return this.mutationQueue.run(async () => {
       const snapshot = await this.options.storage.load()
       const recovered = this.recoverStuckItems(snapshot.outbox)
-      if (recovered) await this.options.storage.save(snapshot)
+      const kept = this.prune(snapshot.outbox)
+      if (recovered || kept.length !== snapshot.outbox.length) {
+        snapshot.outbox = kept
+        await this.options.storage.save(snapshot)
+      }
       const now = this.now()
       return snapshot.outbox
         .filter((item) => {
