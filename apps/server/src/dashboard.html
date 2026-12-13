@@ -647,8 +647,8 @@
     function renderEmpty() {
       listEl.innerHTML = `
         <article class="item empty">
-          <h3>还没有知识条目</h3>
-          <p>会话总结完成后，这里会显示结构化知识。</p>
+          <h3>${state.query ? "暂无搜索结果" : "还没有知识条目"}</h3>
+          <p>${state.query ? "请换个关键词，或清空搜索查看全部知识。" : "会话总结完成后，这里会显示结构化知识。"}</p>
         </article>
       `
     }
@@ -665,7 +665,6 @@
       } else if (!state.items.length) {
         renderEmpty()
       } else {
-        setNotice(`已加载 ${state.items.length}/${state.itemsTotal} 条知识`)
         listEl.innerHTML = state.items.map(item => `
           <article class="item">
             <div class="item-head">
@@ -772,8 +771,8 @@
       `
     }
 
-    async function requestJson(path) {
-      const res = await fetch(path, { headers: authHeaders() })
+    async function requestJson(path, signal) {
+      const res = await fetch(path, { headers: authHeaders(), signal })
       let data = {}
       try {
         data = await res.json()
@@ -808,10 +807,15 @@
       return { ok: res.ok, status: res.status, data }
     }
 
+    let activeItemRequest = null
+
     async function loadItems(reset = true) {
-      if (state.loading) return
+      // A search, clear or refresh supersedes an older page; "more" never does.
+      if (!reset && state.loading) return
+      activeItemRequest?.abort()
+      activeItemRequest = new AbortController()
+      const { signal } = activeItemRequest
       state.loading = true
-      renderItems()
 
       if (reset) {
         state.cursor = 0
@@ -820,25 +824,21 @@
         state.itemsTotal = 0
       }
 
+      renderItems()
       try {
-        let resp
-        if (state.query) {
-          const q = encodeURIComponent(state.query)
-          resp = await requestJson(`/v1/search?q=${q}&limit=100`)
-          if (!resp.ok) throw resp
-          state.items = resp.data.items || []
-          state.itemsTotal = state.items.length
-          state.nextCursor = null
-        } else {
-          const respPath = `/v1/items?cursor=${state.cursor}&limit=30`
-          resp = await requestJson(respPath)
-          if (!resp.ok) throw resp
-          const loaded = resp.data.items || []
-          state.items = reset ? loaded : state.items.concat(loaded)
-          state.itemsTotal = Number(resp.data.total ?? state.items.length)
-          state.nextCursor = resp.data.next_cursor ?? null
-        }
+        const path = state.query
+          ? `/v1/search?q=${encodeURIComponent(state.query)}&limit=100`
+          : `/v1/items?cursor=${state.cursor}&limit=30`
+        const resp = await requestJson(path, signal)
+        if (signal.aborted) return
+        if (!resp.ok) throw resp
+        const loaded = resp.data.items || []
+        state.items = reset ? loaded : state.items.concat(loaded)
+        state.itemsTotal = state.query ? loaded.length : Number(resp.data.total ?? state.items.length)
+        state.nextCursor = state.query ? null : resp.data.next_cursor ?? null
+        setNotice(`已加载 ${state.items.length}/${state.itemsTotal} 条知识`)
       } catch (err) {
+        if (signal.aborted) return
         if (err && err.status === 401) {
           setNotice("鉴权失败：请填写正确 Token 后重试。", true)
         } else {
@@ -846,8 +846,11 @@
           setNotice(msg, true)
         }
       } finally {
-        state.loading = false
-        renderItems()
+        if (!signal.aborted) {
+          activeItemRequest = null
+          state.loading = false
+          renderItems()
+        }
       }
     }
 
