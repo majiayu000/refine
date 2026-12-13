@@ -27,33 +27,41 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<Item[]>([])
   const [selectedIndex, setSelectedIndex] = useState(0)
-  const [isSearching, setIsSearching] = useState(false)
+  const [searchStatus, setSearchStatus] = useState<'idle' | 'searching' | 'failed'>('idle')
+  const [retryCount, setRetryCount] = useState(0)
+  const isSearching = searchStatus === 'searching'
   const inputRef = useRef<HTMLInputElement>(null)
   const { selectItem, items } = useStore()
+
+  const retrySearch = () => {
+    inputRef.current?.focus()
+    setRetryCount(count => count + 1)
+  }
 
   useEffect(() => {
     let active = true
     if (!isOpen) {
-      setIsSearching(false)
+      setSearchStatus('idle')
       return
     }
     if (!query.trim()) {
       setResults(items.slice(0, 6))
-      setIsSearching(false)
+      setSearchStatus('idle')
       return
     }
 
     // The previous rows must not be selectable while the new query is pending.
     setResults([])
-    setIsSearching(true)
+    setSearchStatus('searching')
     const timer = setTimeout(async () => {
       try {
         const result = await api.searchItems(query, 10)
-        if (active) setResults(result.items)
+        if (!active) return
+        setResults(result.items)
+        setSearchStatus('idle')
       } catch {
-        if (active) setResults([])
-      } finally {
-        if (active) setIsSearching(false)
+        // An unavailable service is not a successful search with zero matches.
+        if (active) setSearchStatus('failed')
       }
     }, 140)
 
@@ -61,7 +69,7 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
       active = false
       clearTimeout(timer)
     }
-  }, [api, query, items, isOpen])
+  }, [api, query, items, isOpen, retryCount])
 
   useEffect(() => {
     if (isOpen) {
@@ -202,6 +210,17 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
                   </>
                 ) : isSearching ? (
                   <p role="status" className="py-12 text-center text-sm text-slate-500">正在搜索…</p>
+                ) : searchStatus === 'failed' ? (
+                  <div className="py-12 text-center text-slate-600">
+                    <p role="alert" className="text-sm font-medium">搜索失败，暂时无法获取结果。</p>
+                    <button
+                      type="button"
+                      onClick={retrySearch}
+                      className="mt-3 rounded-lg border border-sand-200 px-3 py-1.5 text-sm hover:bg-sand-100"
+                    >
+                      重新搜索
+                    </button>
+                  </div>
                 ) : (
                   <div className="py-12 text-center text-slate-500">
                     <p className="text-sm font-medium text-slate-700">没有找到匹配结果</p>

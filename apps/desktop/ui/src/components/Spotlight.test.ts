@@ -4,9 +4,9 @@ import type { Item, SearchResult } from '../lib/api/types'
 
 // Exercise the exact effect body without adding a DOM renderer dependency.
 const source = readFileSync(new URL('./Spotlight.tsx', import.meta.url), 'utf8')
-const match = source.match(/useEffect\(\(\) => \{([\s\S]*?)\n  \}, \[api, query, items, isOpen\]\)/)
+const match = source.match(/useEffect\(\(\) => \{([\s\S]*?)\n  \}, \[api, query, items, isOpen, retryCount\]\)/)
 if (!match) throw new Error('Spotlight search effect was not found')
-const effect = new Function('api', 'query', 'items', 'isOpen', 'setResults', 'setIsSearching', 'setTimeout', 'clearTimeout', match[1])
+const effect = new Function('api', 'query', 'items', 'isOpen', 'setResults', 'setSearchStatus', 'setTimeout', 'clearTimeout', match[1])
 const item = (id: string): Item => ({ id, item_type: 'knowledge', title: id, summary: '', content: '', tags: [], created_at: '2026-01-01T00:00:00Z' })
 const A = item('a')
 const B = item('b')
@@ -19,7 +19,7 @@ function deferred<T>() {
 }
 function harness() {
   let cleanup: (() => void) | undefined
-  const state = { results: [] as Item[], searching: false }
+  const state = { results: [] as Item[], status: 'idle' as 'idle' | 'searching' | 'failed' }
   const searchItems = vi.fn()
   return {
     state, searchItems,
@@ -27,7 +27,7 @@ function harness() {
       cleanup?.()
       cleanup = effect({ searchItems }, query, [RECENT], isOpen,
         (value: Item[]) => { state.results = value },
-        (value: boolean) => { state.searching = value }, setTimeout, clearTimeout)
+        (value: typeof state.status) => { state.status = value }, setTimeout, clearTimeout)
     },
   }
 }
@@ -45,7 +45,7 @@ test('a superseded success cannot replace current results', async () => {
   newer.resolve({ items: [B], total: 1 }); await flush()
   older.resolve({ items: [A], total: 1 }); await flush()
   expect(h.state.results).toEqual([B])
-  expect(h.state.searching).toBe(false)
+  expect(h.state.status).toBe('idle')
 })
 
 test('a superseded error cannot clear the active loading state', async () => {
@@ -56,10 +56,10 @@ test('a superseded error cannot clear the active loading state', async () => {
   h.render('alpha'); vi.advanceTimersByTime(140)
   h.render('beta'); vi.advanceTimersByTime(140)
   older.reject(new Error('obsolete request')); await flush()
-  expect(h.state.searching).toBe(true)
+  expect(h.state.status).toBe('searching')
   newer.resolve({ items: [B], total: 1 }); await flush()
   expect(h.state.results).toEqual([B])
-  expect(h.state.searching).toBe(false)
+  expect(h.state.status).toBe('idle')
 })
 
 test('clearing or dismissing invalidates in-flight searches', async () => {
@@ -70,7 +70,7 @@ test('clearing or dismissing invalidates in-flight searches', async () => {
     h.render('alpha'); vi.advanceTimersByTime(140)
     h.render('', !dismiss)
     older.resolve({ items: [A], total: 1 }); await flush()
-    expect(h.state.searching).toBe(false)
+    expect(h.state.status).toBe('idle')
     expect(h.state.results).toEqual(dismiss ? [] : [RECENT])
     h.render('')
     expect(h.state.results).toEqual([RECENT])
@@ -85,11 +85,59 @@ test('recent and previous rows are not selectable during debounce or lookup', as
     const pending = deferred<SearchResult>()
     h.searchItems.mockReturnValueOnce(pending.promise)
     h.render(query)
-    expect(h.state).toEqual({ results: [], searching: true })
+    expect(h.state).toEqual({ results: [], status: 'searching' })
     vi.advanceTimersByTime(140)
-    expect(h.state).toEqual({ results: [], searching: true })
+    expect(h.state).toEqual({ results: [], status: 'searching' })
     pending.resolve({ items: [item], total: 1 }); await flush()
-    expect(h.state).toEqual({ results: [item], searching: false })
+    expect(h.state).toEqual({ results: [item], status: 'idle' })
+  }
+})
+
+test('failed lookup differs from empty results and waits for an explicit retry', async () => {
+  const h = harness()
+  h.searchItems.mockRejectedValueOnce(new Error('private details'))
+    .mockResolvedValueOnce({ items: [], total: 0 })
+  h.render('alpha')
+  vi.advanceTimersByTime(140); await flush()
+  expect(h.state).toEqual({ results: [], status: 'failed' })
+  vi.advanceTimersByTime(10_000)
+  expect(h.searchItems).toHaveBeenCalledTimes(1)
+
+  const feedback = source.match(/searchStatus === 'failed' \? \(([\s\S]*?)\) : \(/)?.[1]
+  expect(feedback).toContain('role="alert"')
+  expect(feedback).toContain('onClick={retrySearch}')
+  const button = source.match(/const retrySearch = \(\) => \{([\s\S]*?)\n  \}/)
+  if (!button) throw new Error('Spotlight retry handler was not found')
+  const retry = new Function('inputRef', 'setRetryCount', button[1])
+  const focus = vi.fn()
+  let count = 0
+  retry({ current: { focus } }, (update: (n: number) => number) => { count = update(count) })
+  expect(focus).toHaveBeenCalledOnce()
+  expect(count).toBe(1)
+  h.render('alpha')
+  expect(h.state.status).toBe('searching')
+  vi.advanceTimersByTime(140); await flush()
+  expect(h.state).toEqual({ results: [], status: 'idle' })
+  expect(h.searchItems).toHaveBeenLastCalledWith('alpha', 10)
+})
+
+test('a stale failure cannot hide a newer hit or survive clearing and closing', async () => {
+  const h = harness()
+  const stale = deferred<SearchResult>()
+  h.searchItems.mockReturnValueOnce(stale.promise).mockResolvedValueOnce({ items: [B], total: 1 })
+  h.render('alpha'); vi.advanceTimersByTime(140)
+  h.render('beta'); vi.advanceTimersByTime(140); await flush()
+  stale.reject(new Error('obsolete')); await flush()
+  expect(h.state).toEqual({ results: [B], status: 'idle' })
+
+  for (const dismiss of [false, true]) {
+    h.searchItems.mockRejectedValueOnce(new Error('offline'))
+    h.render('gamma'); vi.advanceTimersByTime(140); await flush()
+    expect(h.state.status).toBe('failed')
+    h.render('', !dismiss)
+    expect(h.state.status).toBe('idle')
+    h.render('')
+    expect(h.state.results).toEqual([RECENT])
   }
 })
 
