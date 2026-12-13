@@ -171,6 +171,69 @@ test('confirmed deletion stays removed when the follow-up refresh fails', async 
   expect(useStore.getState().deletingItemId).toBeNull()
 })
 
+async function overlappingDelete(deleted: boolean) {
+  const started = deferred<void>()
+  const stale = deferred<ItemListResult>()
+  const current = deferred<ItemListResult>()
+  api.deleteItem.mockResolvedValueOnce(deleted)
+  api.getItems.mockImplementationOnce(() => {
+    started.resolve()
+    return stale.promise
+  }).mockReturnValueOnce(current.promise)
+  const { useStore } = await import('./store')
+  useStore.setState({ items: [A, B], totalItems: 2, listStatus: 'ready' })
+  const deletion = useStore.getState().deleteItem(A.id)
+  await started.promise
+  const refresh = useStore.getState().loadItems()
+  return { useStore, deletion, refresh, stale, current }
+}
+
+test.each([true, false])('a late refresh failure cannot overwrite a newer page (deleted: %s)', async (deleted) => {
+  const { useStore, deletion, refresh, stale, current } = await overlappingDelete(deleted)
+  current.resolve(page([B]))
+  expect(await refresh).toBe(true)
+  stale.reject(new Error('obsolete'))
+  expect(await deletion).toEqual({ status: deleted ? 'deleted' : 'not_found', refreshed: true })
+  expect(useStore.getState().deleteFeedback?.kind).toBe('success')
+  expect(useStore.getState().deleteFeedback?.message).toContain(deleted ? '已删除' : '已不存在')
+  expect(api.deleteItem).toHaveBeenCalledOnce()
+  expect(api.getItems).toHaveBeenCalledTimes(2)
+})
+
+test.each([true, false])('only a current failure can warn for a visible receipt (dismissed: %s)', async (dismissed) => {
+  const { useStore, deletion, refresh, stale, current } = await overlappingDelete(true)
+  if (dismissed) useStore.getState().clearDeleteFeedback()
+  stale.resolve(page([A]))
+  expect(await deletion).toEqual({ status: 'deleted', refreshed: false })
+  expect(useStore.getState().isLoading).toBe(true)
+  expect(useStore.getState().deleteFeedback?.kind).toBe(dismissed ? undefined : 'success')
+  current.reject(new Error('offline'))
+  expect(await refresh).toBe(false)
+  expect(useStore.getState().items).toEqual([B])
+  expect(useStore.getState().deleteFeedback?.kind).toBe(dismissed ? undefined : 'warning')
+  api.getItems.mockResolvedValueOnce(page([B]))
+  expect(await useStore.getState().loadItems()).toBe(true)
+  expect(useStore.getState().deleteFeedback?.kind).toBe(dismissed ? undefined : 'success')
+  expect(api.deleteItem).toHaveBeenCalledOnce()
+  expect(api.getItems).toHaveBeenCalledTimes(3)
+})
+
+test('a replacement page cannot revive feedback from a previous deletion', async () => {
+  const { useStore, deletion, refresh, stale, current } = await overlappingDelete(true)
+  stale.reject(new Error('obsolete'))
+  await deletion
+  expect(useStore.getState().deleteFeedback?.kind).toBe('success')
+  api.deleteItem.mockResolvedValueOnce(false)
+  api.getItems.mockResolvedValueOnce(page([]))
+  await useStore.getState().deleteItem(B.id)
+  current.reject(new Error('earlier refresh'))
+  expect(await refresh).toBe(false)
+  expect(useStore.getState().deleteFeedback?.kind).toBe('success')
+  expect(useStore.getState().deleteFeedback?.message).toContain('已不存在')
+  expect(api.deleteItem).toHaveBeenCalledTimes(2)
+  expect(api.getItems).toHaveBeenCalledTimes(3)
+})
+
 test('a false deletion receipt is explicit not-found and reconciles stale rows', async () => {
   api.deleteItem.mockResolvedValue(false)
   api.getItems.mockResolvedValue(page([B]))

@@ -36,6 +36,8 @@ interface AppState {
   isSpotlightOpen: boolean
   deletingItemId: string | null
   deleteFeedback: DeleteFeedback | null
+  // Keep the confirmation until a fresh first page commits, even if its banner was dismissed.
+  pendingDeleteRefresh: { kind: 'success'; message: string } | null
 
   // 操作
   loadItems: () => Promise<boolean>
@@ -65,6 +67,7 @@ export const useStore = create<AppState>((set, get) => ({
   isSpotlightOpen: false,
   deletingItemId: null,
   deleteFeedback: null,
+  pendingDeleteRefresh: null,
 
   loadItems: async () => {
     const request = ++loadItemsRequest
@@ -72,18 +75,29 @@ export const useStore = create<AppState>((set, get) => ({
     try {
       const result = await api.getItems({ cursor: 0, limit: PAGE_SIZE })
       if (request !== loadItemsRequest) return false
+      const { deleteFeedback, pendingDeleteRefresh } = get()
       set({
         items: result.items,
         totalItems: result.total,
         nextCursor: result.nextCursor,
         listStatus: 'ready',
+        deleteFeedback: deleteFeedback?.kind === 'warning' ? pendingDeleteRefresh : deleteFeedback,
+        pendingDeleteRefresh: null,
         isLoading: false,
       })
       return true
     } catch {
       if (request !== loadItemsRequest) return false
       // Retain the last snapshot, not the adapter's error or a fabricated empty page.
-      set({ listStatus: 'failed', isLoading: false, isLoadingMore: false })
+      const { deleteFeedback, pendingDeleteRefresh } = get()
+      set({
+        listStatus: 'failed',
+        isLoading: false,
+        isLoadingMore: false,
+        deleteFeedback: pendingDeleteRefresh && deleteFeedback === pendingDeleteRefresh
+          ? { kind: 'warning', message: `${pendingDeleteRefresh.message}列表刷新未完成，可稍后刷新。` }
+          : deleteFeedback,
+      })
       return false
     }
   },
@@ -155,12 +169,13 @@ export const useStore = create<AppState>((set, get) => ({
 
   deleteItem: async (id) => {
     if (get().deletingItemId !== null) return { status: 'pending' }
-    set({ deletingItemId: id, deleteFeedback: null })
+    set({ deletingItemId: id, deleteFeedback: null, pendingDeleteRefresh: null })
     try {
       const deleted = await api.deleteItem(id)
       if (typeof deleted !== 'boolean') throw new Error('服务未返回有效的删除结果，请刷新后确认。')
       const status = deleted ? 'deleted' : 'not_found'
       const message = deleted ? '知识已删除。' : '该知识已不存在，已移除过期显示。'
+      const confirmation = { kind: 'success' as const, message }
       // No earlier page/search snapshot may resurrect a confirmed deletion.
       loadItemsRequest += 1
       searchRequest += 1
@@ -176,14 +191,13 @@ export const useStore = create<AppState>((set, get) => ({
           isLoading: false,
           isLoadingMore: false,
           loadMoreFailed: false,
-          deleteFeedback: { kind: 'success' as const, message },
+          deleteFeedback: confirmation,
+          pendingDeleteRefresh: confirmation,
         }
       })
-      const refreshed = await get().loadItems()
-      if (!refreshed) {
-        set({ deleteFeedback: { kind: 'warning', message: `${message}列表刷新未完成，可稍后刷新。` } })
-      }
-      return { status, refreshed }
+      // A superseded request also returns false. Only the winning page can report a failure.
+      await get().loadItems()
+      return { status, refreshed: get().pendingDeleteRefresh === null }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       set({ deleteFeedback: { kind: 'error', message: `删除未确认：${message}` } })

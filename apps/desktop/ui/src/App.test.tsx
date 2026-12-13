@@ -106,6 +106,22 @@ test('a deletion warning owns the refresh button until dismissed', async () => {
   expect(renderToStaticMarkup(<App />)).toContain('重新加载')
 })
 
+test('a fresh first page removes the stale retry but keeps the deletion receipt', async () => {
+  const { deleteItem, loadItems } = useStore.getState()
+  const other = { ...target, id: 'c', title: 'Remaining item' }
+  useStore.setState({ items: [target, other], totalItems: 2 })
+  getItems.mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ items: [other], total: 1, nextCursor: null })
+  await deleteItem(target.id)
+  expect(renderToStaticMarkup(<App />)).toContain('刷新列表')
+  await loadItems()
+  const html = renderToStaticMarkup(<App />)
+  expect(html).toContain('知识已删除')
+  expect(html).toContain('已全部加载')
+  expect(html).not.toContain('列表刷新未完成')
+  expect(html).not.toContain('刷新列表')
+})
+
 test('a failed next page keeps the list usable and retries only that cursor', async () => {
   const { loadItems, loadMoreItems, selectItem } = useStore.getState()
   const next = { ...target, id: 'c', title: 'Next item' }
