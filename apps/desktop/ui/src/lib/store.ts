@@ -24,6 +24,7 @@ interface AppState {
   totalItems: number
   nextCursor: number | null
   selectedItem: Item | null
+  view: 'items' | 'commit'
   searchQuery: string
   searchResults: Item[]
   isLoading: boolean
@@ -36,6 +37,7 @@ interface AppState {
   loadItems: () => Promise<boolean>
   loadMoreItems: () => Promise<void>
   selectItem: (item: Item | null) => void
+  setView: (view: AppState['view']) => void
   search: (query: string) => Promise<void>
   createItem: (params: { title: string; summary: string; content: string }) => Promise<void>
   deleteItem: (id: string) => Promise<DeleteItemOutcome>
@@ -49,6 +51,7 @@ export const useStore = create<AppState>((set, get) => ({
   totalItems: 0,
   nextCursor: null,
   selectedItem: null,
+  view: 'items',
   searchQuery: '',
   searchResults: [],
   isLoading: false,
@@ -107,8 +110,11 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   selectItem: (item) => {
-    set({ selectedItem: item })
+    // An explicit pick, even of the same row, navigates. Clearing a selection does not.
+    set(item ? { selectedItem: item, view: 'items' } : { selectedItem: null })
   },
+
+  setView: (view) => set({ view }),
 
   search: async (query) => {
     const request = ++searchRequest

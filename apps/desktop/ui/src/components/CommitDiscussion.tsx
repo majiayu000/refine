@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { memo, useRef, useState } from 'react'
 import { getApiClient } from '../lib/api/client'
 import type { CommitDiscussion as Discussion, CommitProjection, CommitResult } from '../lib/api/types'
 
@@ -13,7 +13,7 @@ export function decisionQuotes(session: Discussion, projection: CommitProjection
   return messages.every(Boolean) ? messages.filter(message => message != null) : []
 }
 
-export function CommitDiscussion() {
+export const CommitDiscussion = memo(function CommitDiscussion({ hidden }: { hidden: boolean }) {
   const [project, setProject] = useState('')
   const [reference, setReference] = useState('')
   const [result, setResult] = useState<CommitResult | null>(null)
@@ -31,7 +31,7 @@ export function CommitDiscussion() {
       if (run === generation.current) setError(error instanceof Error ? error.message : '查询失败')
     } finally { if (run === generation.current) setLoading(false) }
   }
-  return <section className="h-full overflow-auto p-6" aria-label="Commit 决定来源">
+  return <section hidden={hidden} className="h-full overflow-auto p-6" aria-label="Commit 决定来源">
     <h2 className="font-display text-2xl">从 commit 找回讨论</h2>
     <p className="my-3 text-sm text-slate-600">输入 Remem 中的完整项目路径和 commit SHA 或公开 GitHub PR 链接，查看讨论、尝试与决定的来源。</p>
     <form onSubmit={event => { event.preventDefault(); void lookup() }} className="space-y-3">
@@ -77,4 +77,4 @@ export function CommitDiscussion() {
       })}
     </article>)}
   </section>
-}
+})
