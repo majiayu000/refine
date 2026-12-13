@@ -25,6 +25,7 @@ export function ItemList() {
     listStatus,
     isLoading,
     isLoadingMore,
+    loadMoreFailed,
     deleteFeedback,
     loadItems,
     loadMoreItems,
@@ -81,14 +82,18 @@ export function ItemList() {
         </div>
       </div>
 
+      {!failed && nextCursor !== null && loadMoreFailed && (
+        <p role="alert" className="mt-2 text-center text-xs text-orange-900">下一页加载失败，已加载的条目仍可查看。</p>
+      )}
       {!failed && nextCursor !== null && (
         <button
+          type="button"
           onClick={() => void loadMoreItems()}
           disabled={isLoadingMore}
           className="mt-3 inline-flex items-center justify-center gap-2 rounded-xl border border-sand-200 bg-white/85 px-3 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-60"
         >
           {isLoadingMore && <LoaderCircle className="h-4 w-4 animate-spin" />}
-          {isLoadingMore ? '正在加载...' : '加载更多'}
+          {isLoadingMore ? '正在加载...' : loadMoreFailed ? '重试加载下一页' : '加载更多'}
         </button>
       )}
     </div>
