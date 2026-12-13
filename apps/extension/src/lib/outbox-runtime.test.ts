@@ -53,6 +53,7 @@ function runtime(
   storage: OutboxStorage,
   upload: (item: OutboxItem) => Promise<{ success: boolean; conversationId?: string }>,
   counters?: { uploadCalls: number },
+  now: () => number = () => 10_000,
 ) {
   let sequence = 0
   return new OutboxRuntime({
@@ -61,7 +62,7 @@ function runtime(
       if (counters) counters.uploadCalls += 1
       return upload(item)
     },
-    now: () => 10_000,
+    now,
     randomUUID: () => `uuid-${++sequence}`,
     retryBaseDelayMs: 1,
     retryMaxDelayMs: 10,
@@ -70,6 +71,66 @@ function runtime(
 }
 
 describe('OutboxRuntime', () => {
+  test('a capture after local midnight starts a new day even without an alarm', async () => {
+    const storage = memoryStorage()
+    let now = new Date(2026, 4, 1, 23, 59).getTime()
+    const service = runtime(storage, async () => ({ success: true }), undefined, () => now)
+    await service.enqueue(payload('yesterday'))
+    now += 2 * 60 * 1_000
+    await service.enqueue(payload('today'))
+    await service.requestFlush(false)
+    const snapshot = storage.current()
+    expect(snapshot.stats.todayExtracted).toBe(1)
+    expect(snapshot.stats.totalItems).toBe(2)
+    expect(snapshot.outbox.map((item) => item.status)).toEqual(['sent', 'sent'])
+  })
+
+  test('a delayed same-day alarm cannot erase new saves', async () => {
+    const storage = memoryStorage()
+    const service = runtime(storage, async () => ({ success: true }))
+    await service.enqueue(payload('one'))
+    await service.enqueue(payload('two'))
+    const before = storage.current()
+    await service.resetDailyStats()
+    expect(storage.current()).toEqual(before)
+  })
+
+  test('an idle flush rolls the date without deleting recent sent receipts', async () => {
+    const storage = memoryStorage()
+    let now = new Date(2026, 11, 31, 23, 59).getTime()
+    const service = runtime(storage, async () => ({ success: true }), undefined, () => now)
+    await service.enqueue(payload('yesterday'))
+    await service.requestFlush(false)
+    const before = storage.current()
+    now += 2 * 60 * 1_000
+    await service.requestFlush(false)
+    const snapshot = storage.current()
+    expect(snapshot.stats.todayExtracted).toBe(0)
+    expect(snapshot.stats.totalItems).toBe(1)
+    expect(snapshot.outbox).toEqual(before.outbox)
+    expect(snapshot.syncState).toEqual(before.syncState)
+  })
+
+  test('migrates undated stats by local creation time, regardless of sync status', async () => {
+    const storage = memoryStorage()
+    const now = new Date(2026, 4, 2, 0, 5).getTime()
+    const service = runtime(storage, async () => ({ success: true }), undefined, () => now)
+    const seed = await service.enqueue(payload('pending'))
+    const outbox: OutboxItem[] = [
+      seed,
+      { ...seed, id: 'failed', status: 'failed' },
+      { ...seed, id: 'sent', status: 'sent' },
+      { ...seed, id: 'old', status: 'sent', createdAt: now - 10 * 60 * 1_000 },
+    ]
+    await storage.save({ stats: { totalItems: 9, todayExtracted: 12 }, outbox, syncState: {} })
+    await service.initialize()
+    await service.initialize()
+    const snapshot = storage.current()
+    expect(snapshot.stats.todayExtracted).toBe(3)
+    expect(snapshot.stats.totalItems).toBe(9)
+    expect(snapshot.outbox).toEqual(outbox)
+  })
+
   test('reclaims expired sent payloads before a storage-limited capture', async () => {
     const storage = memoryStorage()
     const service = runtime(storage, async () => ({ success: true, conversationId: 'accepted' }))
@@ -87,7 +148,8 @@ describe('OutboxRuntime', () => {
     const item = await service.enqueue(payload('new'))
     const snapshot = storage.current()
     expect(snapshot.outbox).toEqual([item])
-    expect(snapshot.stats).toEqual({ totalItems: 1, todayExtracted: 2 })
+    expect(snapshot.stats.totalItems).toBe(1)
+    expect(snapshot.stats.todayExtracted).toBe(2)
     expect(snapshot.syncState).toEqual(persisted.syncState)
   })
 
@@ -144,7 +206,8 @@ describe('OutboxRuntime', () => {
     snapshot = storage.current()
     expect(snapshot.outbox.map((item) => item.id)).toEqual([first.id, second.id])
     expect(snapshot.outbox.map((item) => item.status)).toEqual(['sent', 'pending'])
-    expect(snapshot.stats).toEqual({ totalItems: 1, todayExtracted: 2 })
+    expect(snapshot.stats.totalItems).toBe(1)
+    expect(snapshot.stats.todayExtracted).toBe(2)
   })
 
   test('stale lease result cannot change status or double-count success', async () => {

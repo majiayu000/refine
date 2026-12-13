@@ -49,6 +49,7 @@ export class OutboxRuntime {
     return this.mutationQueue.run(async () => {
       const snapshot = await this.options.storage.load()
       this.recoverStuckItems(snapshot.outbox)
+      this.rollDailyStats(snapshot)
       snapshot.outbox = this.prune(snapshot.outbox)
       await this.options.storage.save(snapshot)
     })
@@ -57,8 +58,7 @@ export class OutboxRuntime {
   resetDailyStats(): Promise<void> {
     return this.mutationQueue.run(async () => {
       const snapshot = await this.options.storage.load()
-      snapshot.stats.todayExtracted = 0
-      await this.options.storage.save(snapshot)
+      if (this.rollDailyStats(snapshot)) await this.options.storage.save(snapshot)
     })
   }
 
@@ -77,6 +77,7 @@ export class OutboxRuntime {
 
     return this.mutationQueue.run(async () => {
       const snapshot = await this.options.storage.load()
+      this.rollDailyStats(snapshot, now)
       // Reclaim expired receipts before this capture has to fit in storage.
       snapshot.outbox = this.prune(snapshot.outbox)
       snapshot.outbox.push(item)
@@ -131,8 +132,9 @@ export class OutboxRuntime {
     return this.mutationQueue.run(async () => {
       const snapshot = await this.options.storage.load()
       const recovered = this.recoverStuckItems(snapshot.outbox)
+      const rolled = this.rollDailyStats(snapshot)
       const kept = this.prune(snapshot.outbox)
-      if (recovered || kept.length !== snapshot.outbox.length) {
+      if (recovered || rolled || kept.length !== snapshot.outbox.length) {
         snapshot.outbox = kept
         await this.options.storage.save(snapshot)
       }
@@ -194,6 +196,18 @@ export class OutboxRuntime {
       await this.options.storage.save(snapshot)
       return true
     })
+  }
+
+  private rollDailyStats(snapshot: OutboxSnapshot, now = this.now()): boolean {
+    const today = new Date(now).toDateString()
+    if (snapshot.stats.todayDate === today) return false
+
+    // Recover undated counts from local saves, not upload or retry times.
+    snapshot.stats.todayDate = today
+    snapshot.stats.todayExtracted = snapshot.outbox.filter(
+      (item) => new Date(item.createdAt).toDateString() === today,
+    ).length
+    return true
   }
 
   private recoverStuckItems(outbox: OutboxItem[]): boolean {
