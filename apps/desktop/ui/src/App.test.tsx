@@ -1,14 +1,17 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import App from './App'
 import type { Item } from './lib/api/types'
 import { useStore } from './lib/store'
 
+const getItems = vi.hoisted(() => vi.fn())
 vi.mock('./lib/api/client', () => ({
   getApiClient: () => ({
     getCapabilities: () => ({ auth: { supportsBearerToken: false } }),
     getAuthToken: () => '',
     getAuthTokenError: () => null,
+    getItems,
+    deleteItem: async () => true,
   }),
 }))
 
@@ -17,6 +20,12 @@ vi.mock('./lib/api/client', () => ({
 vi.mock('./lib/store', async (importOriginal) => {
   const { useStore } = await importOriginal<typeof import('./lib/store')>()
   return { useStore: Object.assign(() => useStore.getState(), useStore) }
+})
+
+const initial = useStore.getState()
+beforeEach(() => {
+  useStore.setState(initial, true)
+  getItems.mockReset()
 })
 
 const target: Item = {
@@ -43,4 +52,56 @@ test.each([false, true])('a pick shows the item and hides rather than removes th
   selectItem(null)
   expect(useStore.getState().view).toBe('commit')
   expect(discussion(renderToStaticMarkup(<App />))).not.toContain('hidden')
+})
+
+test('only a successful empty response shows the empty library', async () => {
+  const { loadItems } = useStore.getState()
+  expect(renderToStaticMarkup(<App />)).not.toContain('知识库还是空的')
+  getItems.mockRejectedValueOnce(new Error('fixture/private-path'))
+    .mockResolvedValueOnce({ items: [], total: 0, nextCursor: null })
+
+  const pending = loadItems()
+  expect(renderToStaticMarkup(<App />)).toContain('正在加载知识资产')
+  expect(await pending).toBe(false)
+  const failed = renderToStaticMarkup(<App />)
+  expect(failed).toContain('role="alert"')
+  expect(failed).toContain('知识列表加载失败')
+  expect(failed).toContain('重新加载')
+  expect(failed).not.toContain('private-path')
+  expect(failed).not.toContain('知识库还是空的')
+  expect(getItems).toHaveBeenCalledOnce()
+
+  expect(await loadItems()).toBe(true)
+  const empty = renderToStaticMarkup(<App />)
+  expect(empty).toContain('知识库还是空的')
+  expect(empty).not.toContain('重新加载')
+})
+
+test('a failed refresh keeps the last rows and selection without appending to a stale page', async () => {
+  const { loadItems, loadMoreItems, selectItem } = useStore.getState()
+  getItems.mockResolvedValueOnce({ items: [target], total: 2, nextCursor: 1 })
+    .mockRejectedValueOnce(new Error('offline'))
+  await loadItems()
+  selectItem(target)
+  expect(await loadItems()).toBe(false)
+  const html = renderToStaticMarkup(<App />)
+  expect(html).toContain('列表可能不是最新的')
+  expect(html).toContain('Selected body')
+  expect(html).not.toContain('加载更多')
+  expect(useStore.getState()).toMatchObject({ items: [target], totalItems: 2, nextCursor: 1 })
+  await loadMoreItems()
+  expect(getItems).toHaveBeenCalledTimes(2)
+})
+
+test('a deletion warning owns the refresh button until dismissed', async () => {
+  const { deleteItem, clearDeleteFeedback } = useStore.getState()
+  useStore.setState({ items: [target], totalItems: 1 })
+  getItems.mockRejectedValueOnce(new Error('offline'))
+  await deleteItem(target.id)
+  const warning = renderToStaticMarkup(<App />)
+  expect(warning).toContain('刷新列表')
+  expect(warning).not.toContain('重新加载')
+  expect(warning).not.toContain('知识库还是空的')
+  clearDeleteFeedback()
+  expect(renderToStaticMarkup(<App />)).toContain('重新加载')
 })

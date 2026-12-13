@@ -22,21 +22,25 @@ export function ItemList() {
     nextCursor,
     selectedItem,
     selectItem,
+    listStatus,
     isLoading,
     isLoadingMore,
+    deleteFeedback,
+    loadItems,
     loadMoreItems,
   } = useStore()
 
-  if (isLoading) {
+  if (isLoading || (listStatus === 'initial' && items.length === 0)) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center text-sand-700">
+      <div role="status" className="flex flex-1 flex-col items-center justify-center text-sand-700">
         <LoaderCircle className="h-6 w-6 animate-spin text-brand-700" />
         <p className="mt-3 text-sm font-medium">正在加载知识资产...</p>
       </div>
     )
   }
 
-  if (items.length === 0) {
+  const failed = listStatus === 'failed'
+  if (!failed && items.length === 0) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center px-6 text-center text-slate-500">
         <span className="flex h-14 w-14 items-center justify-center rounded-2xl border border-sand-200 bg-white text-brand-700 shadow-sm">
@@ -50,10 +54,19 @@ export function ItemList() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col px-3 pb-3 pt-2 md:px-4">
-      <div className="mb-2 flex items-center justify-between px-1 text-xs text-slate-500">
-        <span>已加载 {items.length} / 共 {totalItems} 条</span>
-        <span>{nextCursor === null ? '已全部加载' : `剩余 ${Math.max(totalItems - items.length, 0)} 条`}</span>
-      </div>
+      {/* A confirmed deletion with a failed refresh already offers its own retry. */}
+      {failed && deleteFeedback?.kind !== 'warning' && (
+        <div className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-orange-50 p-3 text-xs text-orange-900">
+          <p role="alert">{items.length ? '刷新失败，列表可能不是最新的。' : '知识列表加载失败。'}</p>
+          <button type="button" className="shrink-0 underline" onClick={() => void loadItems()}>重新加载</button>
+        </div>
+      )}
+      {!failed && (
+        <div className="mb-2 flex items-center justify-between px-1 text-xs text-slate-500">
+          <span>已加载 {items.length} / 共 {totalItems} 条</span>
+          <span>{nextCursor === null ? '已全部加载' : `剩余 ${Math.max(totalItems - items.length, 0)} 条`}</span>
+        </div>
+      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="space-y-2">
@@ -68,7 +81,7 @@ export function ItemList() {
         </div>
       </div>
 
-      {nextCursor !== null && (
+      {!failed && nextCursor !== null && (
         <button
           onClick={() => void loadMoreItems()}
           disabled={isLoadingMore}
