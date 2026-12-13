@@ -49,16 +49,16 @@ export class OutboxRuntime {
     return this.mutationQueue.run(async () => {
       const snapshot = await this.options.storage.load()
       this.recoverStuckItems(snapshot.outbox)
+      this.rollDailyStats(snapshot)
       snapshot.outbox = this.prune(snapshot.outbox)
-      await this.options.storage.save(snapshot)
+      await this.save(snapshot)
     })
   }
 
   resetDailyStats(): Promise<void> {
     return this.mutationQueue.run(async () => {
       const snapshot = await this.options.storage.load()
-      snapshot.stats.todayExtracted = 0
-      await this.options.storage.save(snapshot)
+      if (this.rollDailyStats(snapshot)) await this.save(snapshot)
     })
   }
 
@@ -77,11 +77,12 @@ export class OutboxRuntime {
 
     return this.mutationQueue.run(async () => {
       const snapshot = await this.options.storage.load()
+      this.rollDailyStats(snapshot, now)
       // Reclaim expired receipts before this capture has to fit in storage.
       snapshot.outbox = this.prune(snapshot.outbox)
       snapshot.outbox.push(item)
       snapshot.stats.todayExtracted += 1
-      await this.options.storage.save(snapshot)
+      await this.save(snapshot)
       return item
     })
   }
@@ -131,10 +132,11 @@ export class OutboxRuntime {
     return this.mutationQueue.run(async () => {
       const snapshot = await this.options.storage.load()
       const recovered = this.recoverStuckItems(snapshot.outbox)
+      const rolled = this.rollDailyStats(snapshot)
       const kept = this.prune(snapshot.outbox)
-      if (recovered || kept.length !== snapshot.outbox.length) {
+      if (recovered || rolled || kept.length !== snapshot.outbox.length) {
         snapshot.outbox = kept
-        await this.options.storage.save(snapshot)
+        await this.save(snapshot)
       }
       const now = this.now()
       return snapshot.outbox
@@ -157,7 +159,7 @@ export class OutboxRuntime {
       item.status = 'syncing'
       item.syncLeaseId = this.uuid()
       item.updatedAt = now
-      await this.options.storage.save(snapshot)
+      await this.save(snapshot)
       return structuredClone(item)
     })
   }
@@ -191,9 +193,44 @@ export class OutboxRuntime {
       }
 
       snapshot.outbox = this.prune(snapshot.outbox)
-      await this.options.storage.save(snapshot)
+      await this.save(snapshot)
       return true
     })
+  }
+
+  private rollDailyStats(snapshot: OutboxSnapshot, now = this.now()): boolean {
+    const today = new Date(now).toDateString()
+    if (snapshot.stats.todayDate === today) return false
+
+    // Recover undated counts from local saves, not upload or retry times.
+    const count = this.countSaves(snapshot.outbox, today)
+    // An undated store may be full. Do not retry a metadata-only write on idle flushes.
+    const changed = !!snapshot.stats.todayDate || count !== snapshot.stats.todayExtracted
+    snapshot.stats.todayDate = today
+    snapshot.stats.todayExtracted = count
+    return changed
+  }
+
+  private countSaves(outbox: OutboxItem[], date: string): number {
+    return outbox.filter((item) => new Date(item.createdAt).toDateString() === date).length
+  }
+
+  private async save(snapshot: OutboxSnapshot): Promise<void> {
+    try {
+      await this.options.storage.save(snapshot)
+    } catch (error) {
+      // Do not let optional date metadata crowd out a capture or a sync lease.
+      // Never discard the date if some of that day's receipts have already expired.
+      const { todayDate, ...stats } = snapshot.stats
+      if (
+        !(error instanceof Error) ||
+        (error.message !== 'Resource::kQuotaBytes quota exceeded' &&
+          error.message !== 'QUOTA_BYTES quota exceeded') ||
+        !todayDate ||
+        this.countSaves(snapshot.outbox, todayDate) !== stats.todayExtracted
+      ) throw error
+      await this.options.storage.save({ ...snapshot, stats })
+    }
   }
 
   private recoverStuckItems(outbox: OutboxItem[]): boolean {

@@ -10,7 +10,7 @@ import {
   readApiToken,
   setApiToken,
 } from './lib/config'
-import type { SyncStatus } from './lib/types'
+import type { ExtensionStats as Stats, SyncStatus } from './lib/types'
 import { Recommendations } from './lib/recommendations'
 
 const POPUP_WIDTH_PX = 360
@@ -41,11 +41,6 @@ function enforcePopupViewportWidth(): void {
 }
 
 enforcePopupViewportWidth()
-
-interface Stats {
-  totalItems: number
-  todayExtracted: number
-}
 
 interface SyncStatusResponse {
   cloudHealthy: boolean
@@ -131,7 +126,10 @@ async function readStoredStats(): Promise<Stats> {
   const stats = storage.stats as Partial<Stats> | undefined
   return {
     totalItems: typeof stats?.totalItems === 'number' ? stats.totalItems : 0,
-    todayExtracted: typeof stats?.todayExtracted === 'number' ? stats.todayExtracted : 0,
+    todayExtracted: typeof stats?.todayExtracted === 'number' &&
+      (!stats.todayDate || stats.todayDate === new Date().toDateString())
+      ? stats.todayExtracted
+      : 0,
   }
 }
 

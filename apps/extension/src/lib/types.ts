@@ -27,6 +27,7 @@ export interface OutboxItem {
 export interface ExtensionStats {
   totalItems: number
   todayExtracted: number
+  todayDate?: string
 }
 
 export interface SyncState {
