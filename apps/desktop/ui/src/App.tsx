@@ -47,6 +47,8 @@ export default function App() {
     loadItems()
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Composition keys also bubble here after the Spotlight input ignores them.
+      if (e.isComposing || e.keyCode === 229) return
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault()
         setSpotlightOpen(true)
