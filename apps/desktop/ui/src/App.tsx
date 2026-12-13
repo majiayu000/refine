@@ -146,7 +146,7 @@ export default function App() {
               <p>{deleteFeedback.message}</p>
               <div className="mt-2 flex gap-3">
                 {deleteFeedback.kind === 'warning' && (
-                  <button type="button" onClick={() => void loadItems().then((loaded) => { if (loaded) clearDeleteFeedback() })} className="underline">
+                  <button type="button" onClick={() => void loadItems()} className="underline">
                     刷新列表
                   </button>
                 )}
