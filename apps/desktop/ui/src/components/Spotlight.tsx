@@ -32,6 +32,8 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
   const [retryCount, setRetryCount] = useState(0)
   const failedSearch = useRef<{ api: typeof api; query: string; retryCount: number } | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const picked = useRef(false)
   const resultRefs = useRef<(HTMLButtonElement | null)[]>([])
   const { selectItem, items, isLoading, listStatus } = useStore()
   const recent = isOpen ? spotlightRecent(query, { items, isLoading, listStatus }) : null
@@ -90,8 +92,23 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
     if (isOpen) {
       setQuery('')
       setSelectedIndex(0)
-      const timer = setTimeout(() => inputRef.current?.focus(), 50)
-      return () => clearTimeout(timer)
+      const opener = document.activeElement
+      const panel = panelRef.current
+      picked.current = false
+      const timer = setTimeout(() => {
+        // Don't steal focus if the user already tabbed or clicked elsewhere.
+        if (document.activeElement === opener) inputRef.current?.focus()
+      }, 50)
+      return () => {
+        clearTimeout(timer)
+        // Dismissal returns to the previous control. Picking a result navigates.
+        if (picked.current || !(opener instanceof HTMLElement) || opener === document.body ||
+            !opener.isConnected || opener.matches(':disabled') || opener.closest('[hidden]')) return
+        const active = document.activeElement
+        if (active === document.body || panel?.contains(active)) {
+          opener.focus({ preventScroll: true })
+        }
+      }
     }
   }, [isOpen])
 
@@ -124,6 +141,7 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
         case 'Enter':
           e.preventDefault()
           if (results[selectedIndex]) {
+            picked.current = true
             selectItem(results[selectedIndex])
             onClose()
           }
@@ -156,7 +174,7 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
             transition={{ duration: 0.2 }}
             className="fixed left-1/2 top-[12%] z-50 w-full max-w-2xl -translate-x-1/2 px-4"
           >
-            <div className="overflow-hidden rounded-3xl border border-sand-200/85 bg-white/95 shadow-2xl">
+            <div ref={panelRef} className="overflow-hidden rounded-3xl border border-sand-200/85 bg-white/95 shadow-2xl">
               <div className="flex items-center gap-3 border-b border-sand-200/80 px-4 py-3.5 md:px-5">
                 <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-brand-200 bg-brand-50 text-brand-700">
                   <Search className="h-4.5 w-4.5" />
@@ -204,6 +222,7 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
                           key={item.id}
                           ref={(node) => { resultRefs.current[index] = node }}
                           onClick={() => {
+                            picked.current = true
                             selectItem(item)
                             onClose()
                           }}

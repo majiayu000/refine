@@ -213,13 +213,29 @@ test('a stale failure cannot hide a newer hit or survive clearing and closing', 
   }
 })
 
-test('only the current opening can focus the input after the delay', () => {
+function opening() {
   const block = source.match(/useEffect\(\(\) => \{(\s+if \(isOpen\) \{[\s\S]*?)\n  \}, \[isOpen\]\)/)
   if (!block) throw new Error('Spotlight open effect was not found')
-  const run = new Function('isOpen', 'inputRef', 'setQuery', 'setSelectedIndex', block[1])
-  const focus = vi.fn()
-  const inputRef = { current: { focus } }
-  const open = () => run(true, inputRef, vi.fn(), vi.fn())
+  const run = new Function('isOpen', 'inputRef', 'setQuery', 'setSelectedIndex', 'panelRef', 'picked', 'document', 'HTMLElement', block[1])
+  class Control {
+    focus = vi.fn()
+    isConnected = true
+    disabled = false
+    hidden = false
+    matches = (selector: string) => selector === ':disabled' && this.disabled
+    closest = (selector: string): Control | null => selector === '[hidden]' && this.hidden ? this : null
+  }
+  const opener = new Control()
+  const input = new Control()
+  const doc = { activeElement: opener, body: new Control() }
+  const picked = { current: false }
+  const panel = { contains: (node: Control) => node === input }
+  const open = () => run(true, { current: input }, vi.fn(), vi.fn(), { current: panel }, picked, doc, Control)
+  return { open, opener, input, doc, picked }
+}
+
+test('only the current opening can focus the input after the delay', () => {
+  const { open, input: { focus } } = opening()
 
   const close = open()
   vi.advanceTimersByTime(20)
@@ -237,16 +253,52 @@ test('only the current opening can focus the input after the delay', () => {
   expect(focus).toHaveBeenCalledTimes(1)
 })
 
+test('dismissal restores the opener from the input or a backdrop blur, but a pick does not', () => {
+  for (const source of ['input', 'backdrop', 'pick']) {
+    const { open, opener, input, doc, picked } = opening()
+    const close = open()
+    vi.advanceTimersByTime(50)
+    doc.activeElement = source === 'backdrop' ? doc.body : input
+    picked.current = source === 'pick'
+    close()
+    if (picked.current) expect(opener.focus).not.toHaveBeenCalled()
+    else expect(opener.focus).toHaveBeenCalledWith({ preventScroll: true })
+  }
+})
+
+test('Spotlight leaves an intentional focus change alone during and after its delay', () => {
+  const { open, doc, input, opener } = opening()
+  const cancel = open()
+  doc.activeElement = { ...opener, focus: vi.fn() }
+  vi.advanceTimersByTime(50)
+  expect(input.focus).not.toHaveBeenCalled()
+  cancel()
+  expect(opener.focus).not.toHaveBeenCalled()
+})
+
+test('dismissal ignores an opener that disappeared or became unavailable', () => {
+  for (const state of ['detached', 'disabled', 'hidden']) {
+    const { open, doc, opener, input } = opening()
+    const close = open()
+    doc.activeElement = input
+    opener.isConnected = state !== 'detached'
+    opener.disabled = state === 'disabled'
+    opener.hidden = state === 'hidden'
+    close()
+    expect(opener.focus).not.toHaveBeenCalled()
+  }
+})
+
 // Exercise the actual input and window handlers: an Escape ignored by the
 // input still bubbles to App. No native IME or DOM is required for this check.
 const appSource = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8')
 const inputBody = source.match(/\(e: React\.KeyboardEvent\) => \{([\s\S]*?)\n    \},\n/)
 const windowBody = appSource.match(/const handleKeyDown = \(e: KeyboardEvent\) => \{([\s\S]*?)\n    \}\n/)
 if (!inputBody || !windowBody) throw new Error('Spotlight keyboard handlers were not found')
-const inputKey = new Function('e', 'results', 'selectedIndex', 'setSelectedIndex', 'selectItem', 'onClose', 'resultRefs', inputBody[1])
+const inputKey = new Function('e', 'results', 'selectedIndex', 'setSelectedIndex', 'selectItem', 'onClose', 'resultRefs', 'picked', inputBody[1])
 const windowKey = new Function('e', 'setSpotlightOpen', windowBody[1])
 
-function press(key: string, options: Partial<KeyboardEvent> = {}, selected = 1, rows = [A, B, RECENT]) {
+function press(key: string, options: Partial<KeyboardEvent> = {}, selected = 1, rows = [A, B, RECENT], picked = { current: false }) {
   const actions: string[] = []
   const preventDefault = () => actions.push('prevent')
   const nativeEvent = { key, preventDefault, ...options }
@@ -257,10 +309,20 @@ function press(key: string, options: Partial<KeyboardEvent> = {}, selected = 1, 
     (change: number | ((index: number) => number)) => {
       actions.push('index:' + (typeof change === 'function' ? change(selected) : change))
     },
-    (row: Item) => actions.push('select:' + row.id), () => actions.push('close'), { current: buttons })
+    (row: Item) => actions.push('select:' + row.id), () => actions.push('close'), { current: buttons }, picked)
   windowKey(nativeEvent, (open: boolean) => actions.push('open:' + open))
   return actions
 }
+
+test('only Enter on a real result marks a pick instead of a dismissal', () => {
+  const picked = { current: false }
+  press('Enter', {}, 0, [], picked)
+  press('Enter', { isComposing: true }, 0, [A], picked)
+  press('Escape', {}, 0, [A], picked)
+  expect(picked.current).toBe(false)
+  press('Enter', {}, 0, [A], picked)
+  expect(picked.current).toBe(true)
+})
 
 test('composition keys stay with the IME, including a final keydown marked only by 229', () => {
   for (const options of [{ isComposing: true }, { isComposing: false, keyCode: 229 }]) {
