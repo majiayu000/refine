@@ -201,3 +201,22 @@ test('a failed refresh marks the first six recent rows as stale until recovery',
   expect(fresh).not.toContain('Recent-0')
   expect(fresh).not.toContain('刷新失败')
 })
+
+test('retrying a failed refresh updates the selected detail alongside the sidebar', async () => {
+  const { loadItems, selectItem } = useStore.getState()
+  const updated = { ...target, title: 'Revised title', content: 'Revised body' }
+  getItems.mockResolvedValueOnce({ items: [target], total: 1, nextCursor: null })
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ items: [updated], total: 1, nextCursor: null })
+
+  await loadItems()
+  selectItem(target)
+  expect(await loadItems()).toBe(false)
+  expect(renderToStaticMarkup(<App />)).toContain('Selected body')
+  expect(await loadItems()).toBe(true)
+  const html = renderToStaticMarkup(<App />)
+  expect(html.match(/Revised title/g)).toHaveLength(2)
+  expect(html).toContain('Revised body')
+  expect(html).not.toContain('Selected body')
+  expect(getItems).toHaveBeenCalledTimes(3)
+})
