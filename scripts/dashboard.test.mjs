@@ -57,6 +57,33 @@ test('Enter during startup supersedes the first page, even if that page finishes
   assert.match(ui.statPill.textContent, /知识 1\/1/)
 })
 
+test('IME confirmation leaves a pending search intact until the next ordinary Enter', async () => {
+  for (const marker of [{ isComposing: true }, { isComposing: false, keyCode: 229 }]) {
+    const { ui, requests } = dashboard()
+    await requests[0].reply(page('initial'))
+    ui.searchInput.value = 'old'
+    ui.searchBtn.click()
+    ui.searchInput.value = 'zhishi'
+    let prevented = 0
+    const enter = { key: 'Enter', preventDefault() { prevented++ } }
+    ui.searchInput.keydown({ ...enter, ...marker })
+    assert.equal(prevented, 0)
+    assert.equal(requests.length, 2)
+    assert.equal(requests[1].signal.aborted, false)
+
+    ui.searchInput.value = ' 知识 '
+    ui.searchInput.keydown(enter)
+    assert.equal(prevented, 1)
+    assert.equal(requests.length, 3)
+    assert.equal(requests[1].signal.aborted, true)
+    assert.equal(requests[2].path, '/v1/search?q=%E7%9F%A5%E8%AF%86&limit=100')
+    await requests[2].reply(page('committed'))
+    await requests[1].reply(page('obsolete'))
+    assert.match(ui.list.innerHTML, /<h3>committed<\/h3>/)
+    assert.doesNotMatch(ui.list.innerHTML, /obsolete/)
+  }
+})
+
 test('an older rejection cannot settle a newer search or leave an empty result loading', async () => {
   const { ui, requests } = dashboard()
   await requests[0].reply(page('first'))
