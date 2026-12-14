@@ -30,6 +30,8 @@ reports require configured API credentials; review [Local Setup](docs/LOCAL_SETU
 git clone https://github.com/majiayu000/refine.git
 cd refine
 # Install the local stack: CLI tools, server, launchd jobs, and optional UI dev service
+
+> **Stack note:** Currently in low-maintenance mode. For persistent cross-session memory, start with [remem](https://github.com/majiayu000/remem); for token/cost analytics, start with [ccstats](https://github.com/majiayu000/ccstats); for parallel session management, see [fibo](https://github.com/majiayu000/fibo).
 scripts/install-local.sh
 
 # Configure unattended LLM credentials (review first; no values are printed)
