@@ -51,6 +51,15 @@ interface AppState {
   setSpotlightOpen: (open: boolean) => void
 }
 
+// The detail pane holds an Item snapshot, not an ID. Follow an accepted row,
+// but never overwrite a later pick or clear a selection outside this page.
+function selectionAfterPage(current: Item | null, atStart: Item | null, rows: Item[]) {
+  if (!current || current !== atStart) return current
+  const match = rows.find(row => row.id === current.id)
+  // Both list adapters return full ItemDto rows. Never substitute a summary-only row.
+  return typeof match?.content === 'string' ? match : current
+}
+
 export const useStore = create<AppState>((set, get) => ({
   apiCapabilities: api.getCapabilities(),
   items: [],
@@ -71,13 +80,15 @@ export const useStore = create<AppState>((set, get) => ({
 
   loadItems: async () => {
     const request = ++loadItemsRequest
+    const selectionAtStart = get().selectedItem
     set({ isLoading: true, isLoadingMore: false, loadMoreFailed: false })
     try {
       const result = await api.getItems({ cursor: 0, limit: PAGE_SIZE })
       if (request !== loadItemsRequest) return false
-      const { deleteFeedback, pendingDeleteRefresh } = get()
+      const { deleteFeedback, pendingDeleteRefresh, selectedItem } = get()
       set({
         items: result.items,
+        selectedItem: selectionAfterPage(selectedItem, selectionAtStart, result.items),
         totalItems: result.total,
         nextCursor: result.nextCursor,
         listStatus: 'ready',
@@ -103,7 +114,7 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   loadMoreItems: async () => {
-    const { isLoading, isLoadingMore, nextCursor, listStatus } = get()
+    const { isLoading, isLoadingMore, nextCursor, listStatus, selectedItem: selectionAtStart } = get()
     if (isLoading || isLoadingMore || nextCursor == null || listStatus === 'failed') {
       return
     }
@@ -119,6 +130,7 @@ export const useStore = create<AppState>((set, get) => ({
         const appended = result.items.filter((item) => !existingIds.has(item.id))
         return {
           items: state.items.concat(appended),
+          selectedItem: selectionAfterPage(state.selectedItem, selectionAtStart, appended),
           totalItems: result.total,
           nextCursor: result.nextCursor,
           isLoadingMore: false,

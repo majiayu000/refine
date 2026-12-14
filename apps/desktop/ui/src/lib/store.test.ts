@@ -283,3 +283,43 @@ test('a pre-deletion search cannot restore a removed result', async () => {
   await pending
   expect(useStore.getState().searchResults).toEqual([B])
 })
+
+test('an off-page selection follows its first accepted row, not a duplicate on another page', async () => {
+  const fresh = { ...B, content: 'Revised body' }
+  api.getItems.mockResolvedValueOnce(page([A], 1))
+    .mockResolvedValueOnce(page([fresh], 2))
+    .mockResolvedValueOnce(page([B]))
+  const { useStore } = await import('./store')
+  const { selectItem, setView, loadItems, loadMoreItems } = useStore.getState()
+  selectItem(B)
+  setView('commit')
+  await loadItems()
+  expect(useStore.getState().selectedItem).toBe(B)
+  await loadMoreItems()
+  expect(useStore.getState().selectedItem).toBe(fresh)
+  await loadMoreItems()
+  expect(useStore.getState()).toMatchObject({ selectedItem: fresh, items: [A, fresh], view: 'commit' })
+})
+
+test.each([false, true])('a new pick of the same ID wins over an older page (append: %s)', async (append) => {
+  const older = deferred<ItemListResult>()
+  api.getItems.mockReturnValueOnce(older.promise)
+  const { useStore } = await import('./store')
+  useStore.setState({ selectedItem: B, items: [A], nextCursor: 1, listStatus: 'ready' })
+  const { loadItems, loadMoreItems, selectItem } = useStore.getState()
+  const pending = append ? loadMoreItems() : loadItems()
+  const newer = { ...B, content: 'Just selected' }
+  selectItem(newer)
+  older.resolve(page([{ ...B, content: 'Earlier result' }]))
+  await pending
+  expect(useStore.getState().selectedItem).toBe(newer)
+})
+
+test('a summary-only row cannot replace the selected body', async () => {
+  const selected = { ...B, content: 'Full body' }
+  api.getItems.mockResolvedValueOnce({ ...page([B]), items: [{ ...B, content: undefined }] })
+  const { useStore } = await import('./store')
+  useStore.getState().selectItem(selected)
+  await useStore.getState().loadItems()
+  expect(useStore.getState().selectedItem).toBe(selected)
+})
