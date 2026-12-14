@@ -243,16 +243,21 @@ const appSource = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8')
 const inputBody = source.match(/\(e: React\.KeyboardEvent\) => \{([\s\S]*?)\n    \},\n/)
 const windowBody = appSource.match(/const handleKeyDown = \(e: KeyboardEvent\) => \{([\s\S]*?)\n    \}\n/)
 if (!inputBody || !windowBody) throw new Error('Spotlight keyboard handlers were not found')
-const inputKey = new Function('e', 'results', 'selectedIndex', 'setSelectedIndex', 'selectItem', 'onClose', inputBody[1])
+const inputKey = new Function('e', 'results', 'selectedIndex', 'setSelectedIndex', 'selectItem', 'onClose', 'resultRefs', inputBody[1])
 const windowKey = new Function('e', 'setSpotlightOpen', windowBody[1])
 
-function press(key: string, options: Partial<KeyboardEvent> = {}) {
+function press(key: string, options: Partial<KeyboardEvent> = {}, selected = 1, rows = [A, B, RECENT]) {
   const actions: string[] = []
   const preventDefault = () => actions.push('prevent')
   const nativeEvent = { key, preventDefault, ...options }
-  inputKey({ key, nativeEvent, preventDefault }, [A, B, RECENT], 1,
-    (change: (index: number) => number) => actions.push('index:' + change(1)),
-    (row: Item) => actions.push('select:' + row.id), () => actions.push('close'))
+  const buttons = rows.map(row => ({
+    scrollIntoView: (options: ScrollIntoViewOptions) => actions.push('reveal:' + row.id + ':' + options.block),
+  }))
+  inputKey({ key, nativeEvent, preventDefault }, rows, selected,
+    (change: number | ((index: number) => number)) => {
+      actions.push('index:' + (typeof change === 'function' ? change(selected) : change))
+    },
+    (row: Item) => actions.push('select:' + row.id), () => actions.push('close'), { current: buttons })
   windowKey(nativeEvent, (open: boolean) => actions.push('open:' + open))
   return actions
 }
@@ -269,8 +274,8 @@ test('composition keys stay with the IME, including a final keydown marked only 
 
 test('normal selection, navigation, dismissal and global shortcuts still work', () => {
   expect(press('Enter', { isComposing: false, keyCode: 13 })).toEqual(['prevent', 'select:b', 'close'])
-  expect(press('ArrowUp')).toEqual(['prevent', 'index:0'])
-  expect(press('ArrowDown')).toEqual(['prevent', 'index:2'])
+  expect(press('ArrowUp')).toEqual(['prevent', 'index:0', 'reveal:a:nearest'])
+  expect(press('ArrowDown')).toEqual(['prevent', 'index:2', 'reveal:recent:nearest'])
   expect(press('Escape')).toContain('close')
   expect(press('Escape')).toContain('open:false')
   expect(press('k', { metaKey: true })).toEqual(['prevent', 'open:true'])
@@ -284,4 +289,18 @@ test('the first normal Enter or Escape after composition is not swallowed', () =
     expect(press(key, { isComposing: false, keyCode: 229 })).toEqual([])
     expect(press(key, { isComposing: false, keyCode: key === 'Enter' ? 13 : 27 })).toContain('close')
   }
+})
+
+test('arrows reveal the exact row used by Enter, even at either boundary of a full list', () => {
+  const rows = Array.from({ length: 10 }, (_, index) => item(String(index)))
+  for (const selected of rows.keys()) {
+    for (const step of [-1, 1]) {
+      const next = Math.max(0, Math.min(selected + step, rows.length - 1))
+      const key = step === 1 ? 'ArrowDown' : 'ArrowUp'
+      expect(press(key, {}, selected, rows)).toEqual(['prevent', 'index:' + next, 'reveal:' + next + ':nearest'])
+      expect(press('Enter', {}, next, rows)).toEqual(['prevent', 'select:' + next, 'close'])
+    }
+  }
+  expect(press('ArrowDown', {}, 0, [])).toEqual(['prevent'])
+  expect(press('ArrowUp', {}, 0, [])).toEqual(['prevent'])
 })

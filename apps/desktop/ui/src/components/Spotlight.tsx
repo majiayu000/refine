@@ -32,6 +32,7 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
   const [retryCount, setRetryCount] = useState(0)
   const failedSearch = useRef<{ api: typeof api; query: string; retryCount: number } | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const resultRefs = useRef<(HTMLButtonElement | null)[]>([])
   const { selectItem, items, isLoading, listStatus } = useStore()
   const recent = isOpen ? spotlightRecent(query, { items, isLoading, listStatus }) : null
   const results = recent?.rows ?? matches
@@ -109,15 +110,17 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
       if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
       switch (e.key) {
         case 'ArrowDown':
+        case 'ArrowUp': {
           e.preventDefault()
           if (results.length > 0) {
-            setSelectedIndex((index) => Math.min(index + 1, results.length - 1))
+            const step = e.key === 'ArrowDown' ? 1 : -1
+            const next = Math.max(0, Math.min(selectedIndex + step, results.length - 1))
+            setSelectedIndex(next)
+            // Native scrolling is suppressed and focus stays on the search input.
+            resultRefs.current[next]?.scrollIntoView({ block: 'nearest' })
           }
           break
-        case 'ArrowUp':
-          e.preventDefault()
-          setSelectedIndex((index) => Math.max(index - 1, 0))
-          break
+        }
         case 'Enter':
           e.preventDefault()
           if (results[selectedIndex]) {
@@ -194,14 +197,17 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
                       const meta = getItemTypeMeta(item.item_type)
                       const Icon = meta.icon
 
+                      // Scrolling under a stationary pointer can fire mouseenter. Only
+                      // let pointer movement take selection back from the keyboard.
                       return (
                         <button
                           key={item.id}
+                          ref={(node) => { resultRefs.current[index] = node }}
                           onClick={() => {
                             selectItem(item)
                             onClose()
                           }}
-                          onMouseEnter={() => setSelectedIndex(index)}
+                          onMouseMove={() => { if (index !== selectedIndex) setSelectedIndex(index) }}
                           className={cn(
                             'flex w-full items-start gap-3 px-4 py-2.5 text-left transition-colors md:px-5',
                             index === selectedIndex ? 'bg-brand-100/70' : 'hover:bg-slate-100/70'
