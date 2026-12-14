@@ -7,7 +7,16 @@ import { runInNewContext } from 'node:vm'
 const html = readFileSync(new URL('../apps/server/src/dashboard.html', import.meta.url), 'utf8')
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1]
 
-function dashboard() {
+const summary = scale => ({
+  success: true,
+  counts: {
+    conversation_extracted: 10 * scale, conversation_synced: 8 * scale,
+    recommendation_exposed: 6 * scale, recommendation_clicked: 4 * scale,
+    knowledge_reused: 2 * scale,
+  },
+})
+
+function dashboard({ deferFunnel = false } = {}) {
   class Element {
     style = {}
     value = ''
@@ -22,7 +31,10 @@ function dashboard() {
     document: { getElementById: id => ui[id], createElement: () => new Element() },
     localStorage: { getItem: () => null },
     fetch(path, { signal }) {
-      if (path.startsWith('/v1/conversations?') || path.startsWith('/v1/events/summary?')) {
+      if (!deferFunnel && path.startsWith('/v1/events/summary?')) {
+        return Promise.resolve({ ok: true, json: async () => summary(0) })
+      }
+      if (path.startsWith('/v1/conversations?')) {
         return Promise.resolve({ ok: true, json: async () => ({ success: true }) })
       }
       // Allow even an aborted response to finish, as if it had already reached the page.
@@ -110,4 +122,50 @@ test('a current page error stays visible and retry appends to the retained list'
   assert.match(ui.list.innerHTML, /first[\s\S]*second/)
   assert.match(ui.notice.textContent, /2\/2/)
   assert.equal(ui.notice.className, 'notice')
+})
+
+const funnelValues = ui =>
+  [...ui.funnelPanel.innerHTML.matchAll(/class="funnel-value">(\d+)<\/p>/g)].map(match => Number(match[1]))
+
+test('an unavailable funnel is not five zeroes, even after the items request succeeds', async () => {
+  const { ui, requests } = dashboard({ deferFunnel: true })
+  const [funnel, items] = requests
+  assert.equal(funnel.path, '/v1/events/summary?days=7')
+  assert.match(ui.funnelPanel.innerHTML, /skeleton/)
+  await funnel.fail()
+  await items.reply(page('first'))
+  assert.match(ui.notice.textContent, /已加载 1\/1/)
+  assert.match(ui.funnelPanel.innerHTML, /加载漏斗失败/)
+  assert.doesNotMatch(ui.funnelPanel.innerHTML, /funnel-value|上次/)
+
+  ui.refreshFunnelBtn.click()
+  ui.refreshFunnelBtn.click()
+  assert.equal(requests.length, 3)
+  assert.equal(requests[2].path, funnel.path)
+  await requests[2].reply(summary(0))
+  assert.deepEqual(funnelValues(ui), [0, 0, 0, 0, 0])
+  assert.doesNotMatch(ui.funnelPanel.innerHTML, /失败|上次/)
+})
+
+test('failed funnel refreshes label the last complete counts and leave item errors alone', async () => {
+  const { ui, requests } = dashboard({ deferFunnel: true })
+  await requests[0].reply(summary(1))
+  await requests[1].reply({ message: 'items offline' }, 503)
+  for (const [payload, status, reason] of [
+    [{ message: 'summary offline' }, 503, /summary offline/],
+    [{ success: false }, 401, /鉴权失败/],
+    [{ success: true, counts: { conversation_extracted: 40 } }, 200, /加载漏斗失败/],
+  ]) {
+    ui.refreshFunnelBtn.click()
+    await requests.at(-1).reply(payload, status)
+    assert.match(ui.funnelPanel.innerHTML, reason)
+    assert.match(ui.funnelPanel.innerHTML, /上次/)
+    assert.deepEqual(funnelValues(ui), [10, 8, 6, 4, 2])
+    assert.equal(ui.notice.textContent, 'items offline')
+  }
+  ui.refreshFunnelBtn.click()
+  await requests.at(-1).reply(summary(2))
+  assert.deepEqual(funnelValues(ui), [20, 16, 12, 8, 4])
+  assert.doesNotMatch(ui.funnelPanel.innerHTML, /失败|上次/)
+  assert.equal(ui.notice.textContent, 'items offline')
 })

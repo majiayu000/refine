@@ -520,7 +520,7 @@
         <h2>Event Funnel（7 天）</h2>
         <button class="secondary" id="refreshFunnelBtn">刷新漏斗</button>
       </div>
-      <section id="funnelPanel" class="panel funnel-panel"></section>
+      <section id="funnelPanel" class="panel funnel-panel" aria-live="polite"></section>
     </section>
 
     <section class="block">
@@ -560,13 +560,8 @@
       convTotal: 0,
       funnelLoading: false,
       funnelDays: 7,
-      funnelCounts: {
-        conversation_extracted: 0,
-        conversation_synced: 0,
-        recommendation_exposed: 0,
-        recommendation_clicked: 0,
-        knowledge_reused: 0
-      },
+      funnelCounts: null,
+      funnelError: "",
       token: localStorage.getItem("refine_api_token") || ""
     }
 
@@ -736,13 +731,16 @@
         return
       }
 
-      const extracted = Number(state.funnelCounts.conversation_extracted || 0)
-      const synced = Number(state.funnelCounts.conversation_synced || 0)
-      const exposed = Number(state.funnelCounts.recommendation_exposed || 0)
-      const clicked = Number(state.funnelCounts.recommendation_clicked || 0)
-      const reused = Number(state.funnelCounts.knowledge_reused || 0)
+      const warning = state.funnelError
+        ? `<div class="notice error">${esc(state.funnelError)}${state.funnelCounts ? " 以下为上次成功加载的数据，可能已过期。" : ""}</div>`
+        : ""
+      if (!state.funnelCounts) {
+        funnelPanelEl.innerHTML = warning
+        return
+      }
 
-      funnelPanelEl.innerHTML = `
+      const { extracted, synced, exposed, clicked, reused } = state.funnelCounts
+      funnelPanelEl.innerHTML = `${warning}
         <div class="funnel-grid">
           <article class="funnel-card">
             <div class="funnel-label">提取</div>
@@ -943,23 +941,24 @@
 
       try {
         const resp = await requestJson(`/v1/events/summary?days=${state.funnelDays}`)
-        if (!resp.ok || !resp.data?.success) throw resp
+        if (!resp.ok || resp.data?.success !== true) throw resp
 
-        const counts = resp.data.counts || {}
-        state.funnelCounts = {
-          conversation_extracted: Number(counts.conversation_extracted || 0),
-          conversation_synced: Number(counts.conversation_synced || 0),
-          recommendation_exposed: Number(counts.recommendation_exposed || 0),
-          recommendation_clicked: Number(counts.recommendation_clicked || 0),
-          knowledge_reused: Number(counts.knowledge_reused || 0)
+        // The server sends all five counts, including zeroes. Replace them as one snapshot.
+        const counts = resp.data.counts
+        const snapshot = {
+          extracted: counts?.conversation_extracted,
+          synced: counts?.conversation_synced,
+          exposed: counts?.recommendation_exposed,
+          clicked: counts?.recommendation_clicked,
+          reused: counts?.knowledge_reused
         }
+        if (!Object.values(snapshot).every(n => Number.isSafeInteger(n) && n >= 0)) throw resp
+        state.funnelCounts = snapshot
+        state.funnelError = ""
       } catch (err) {
-        if (err && err.status === 401) {
-          setNotice("鉴权失败：请填写正确 Token 后重试。", true)
-        } else {
-          const msg = err?.data?.message || "加载漏斗失败，请检查服务是否在线。"
-          setNotice(msg, true)
-        }
+        state.funnelError = err?.status === 401
+          ? "漏斗鉴权失败：请填写正确 Token 后重试。"
+          : `加载漏斗失败：${err?.data?.message || "请点击“刷新漏斗”重试。"}`
       } finally {
         state.funnelLoading = false
         renderFunnel()
