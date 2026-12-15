@@ -81,13 +81,13 @@ Options:
 }
 
 async function loadDataset(datasetPath) {
-  const raw = await fs.readFile(datasetPath, 'utf8')
-  const lines = raw
+  const raw = await fs.readFile(datasetPath)
+  const lines = raw.toString('utf8')
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
 
-  return lines.map((line, index) => {
+  const dataset = lines.map((line, index) => {
     try {
       const parsed = JSON.parse(line)
       if ('relevant_ids' in parsed && (!Array.isArray(parsed.relevant_ids) || parsed.relevant_ids.some((id) => typeof id !== 'string' || !id.trim()))) {
@@ -107,6 +107,8 @@ async function loadDataset(datasetPath) {
       throw new Error(`Invalid JSONL at line ${index + 1}: ${String(error)}`)
     }
   })
+  // Bind the report to the bytes we parsed, even if the file changes during evaluation.
+  return { dataset, datasetSha256: createHash('sha256').update(raw).digest('hex') }
 }
 
 function percentile(values, p) {
@@ -263,7 +265,7 @@ ${summary.misses.length === 0 ? '- none' : summary.misses.slice(0, 10).map((m) =
 async function main() {
   const args = parseArgs(process.argv.slice(2))
   if (args.help) { printHelp(); return }
-  const dataset = await loadDataset(args.dataset)
+  const { dataset, datasetSha256 } = await loadDataset(args.dataset)
   if (!dataset.length) throw new Error('Dataset is empty')
   const ids = new Set()
   for (const sample of dataset) {
@@ -302,7 +304,7 @@ async function main() {
   const ratio = (value, count) => count ? value / count : null
   const summary = {
     baseUrl: args.baseUrl, dataset: args.dataset, limit: args.limit,
-    datasetSha256: createHash('sha256').update(await fs.readFile(args.dataset)).digest('hex'),
+    datasetSha256,
     total: dataset.length, successRate: successes / dataset.length,
     goldPositiveQueries: positiveCount, goldNegativeQueries: negativeCount, metadataProxyQueries: proxyCount,
     top1HitRate: ratio(top1, positiveCount), top3HitRate: ratio(top3, positiveCount),

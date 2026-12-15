@@ -72,7 +72,8 @@ CLI 和桌面写入都能被观察。数据库索引只从已提交内容派生�
 `scripts/eval_recommendations.mjs` 按 `relevant_ids` 判断相关性，报告 Top-1/Top-3、
 Recall@k、MRR@k 与负例空结果率。重复命中同一 ID 不增加 recall；请求失败不能
 被当成负例正确返回空结果。只标注 type/tag 的旧样本保留为 metadata proxy，
-不会混入相关性指标。报告记录数据集 SHA-256 以便复查。
+不会混入相关性指标。报告的 SHA-256 来自本次实际解析的 JSONL 原始字节，
+不会在评测结束时重新读取可能已经更改的数据集。
 
 仓库包含 6 条固定合成 Items、7 条正例查询（含多答案）和 4 条无答案查询。
 其中 PostgreSQL 正例与不相关候选共享 database 标签，避免用标签重合冒充命中。
