@@ -4,7 +4,7 @@
 
 import { useState, useEffect } from 'react'
 import './style.css'
-import { readOnboardingTaskState, type OnboardingTaskState } from './lib/onboarding'
+import { onboardingChanged, readOnboardingTaskState, type OnboardingTaskState } from './lib/onboarding'
 import {
   API_TOKEN_STORAGE_KEY,
   readApiToken,
@@ -80,7 +80,6 @@ const DEFAULT_ONBOARDING_STATE: OnboardingTaskState = {
   extracted: false,
   searched: false,
   reused: false,
-  updatedAt: 0,
 }
 
 function isSupportedConversationUrl(url: string): boolean {
@@ -414,7 +413,7 @@ export default function Popup() {
           .catch(() => setStats({ totalItems: 0, todayExtracted: 0 }))
       }
 
-      if (changes.onboardingTasks) {
+      if (onboardingChanged(changes)) {
         void readOnboardingTaskState()
           .then((next) => setOnboarding(next))
           .catch(() => setOnboarding(DEFAULT_ONBOARDING_STATE))
