@@ -234,7 +234,13 @@ impl SessionAttribution {
                 };
                 Some((observation.item_id, facets))
             })
-            .collect();
+            // Projection storage keeps the first item per stable ID. Repeated
+            // claims can share an ID but refer to different facet indices.
+            // Keep the same representative when reading existing evidence.
+            .fold(HashMap::new(), |mut mappings, (id, facets)| {
+                mappings.entry(id).or_insert(facets);
+                mappings
+            });
         Some(Self {
             labels,
             observations,
