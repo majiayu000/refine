@@ -165,13 +165,14 @@ impl Item {
     }
 
     pub fn add_tag(&mut self, tag: Tag) -> Result<(), DomainError> {
+        if self.tags.contains(&tag) {
+            return Ok(());
+        }
         if self.tags.len() >= 20 {
             return Err(DomainError::TooManyTags);
         }
-        if !self.tags.contains(&tag) {
-            self.tags.push(tag);
-            self.touch();
-        }
+        self.tags.push(tag);
+        self.touch();
         Ok(())
     }
 
