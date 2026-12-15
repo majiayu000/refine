@@ -12,6 +12,7 @@ import {
 } from './lib/config'
 import type { ExtensionStats as Stats, SyncStatus } from './lib/types'
 import { Recommendations } from './lib/recommendations'
+import { createPopupRefresh } from './lib/popup-refresh'
 
 const POPUP_WIDTH_PX = 360
 
@@ -351,12 +352,9 @@ export default function Popup() {
 
   const syncCardToneClass = syncStatus.failed > 0 ? 'sync-card-error' : cloudHealthy ? 'sync-card-ok' : ''
 
-  const syncCloudStatus = async () => {
-    try {
-      const result = await safeRuntimeMessage<SyncStatusResponse>({
-        action: 'getSyncStatus',
-      })
-
+  const [syncCloudStatus] = useState<() => Promise<void>>(() => createPopupRefresh({
+    readStatus: () => safeRuntimeMessage<SyncStatusResponse>({ action: 'getSyncStatus' }),
+    applyStatus: (result) => {
       if (result?.status) {
         setCloudHealthy(result.cloudHealthy)
         setSyncStatus(result.status)
@@ -368,21 +366,16 @@ export default function Popup() {
         setRemoteTotalItems(null)
         setQuota(null)
       }
-    } catch {
-      setCloudHealthy(false)
-      setSyncStatus(DEFAULT_SYNC_STATUS)
-      setRemoteTotalItems(null)
-      setQuota(null)
-    }
-
-    try {
-      setStats(await readStoredStats())
-      setOnboarding(await readOnboardingTaskState())
-    } catch {
+    },
+    readStats: readStoredStats,
+    applyStats: setStats,
+    readOnboarding: readOnboardingTaskState,
+    applyOnboarding: setOnboarding,
+    resetLocal: () => {
       setStats({ totalItems: 0, todayExtracted: 0 })
       setOnboarding(DEFAULT_ONBOARDING_STATE)
-    }
-  }
+    },
+  }))
 
   useEffect(() => {
     enforcePopupViewportWidth()
