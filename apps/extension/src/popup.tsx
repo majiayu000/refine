@@ -4,6 +4,7 @@
 
 import { useState, useEffect } from 'react'
 import './style.css'
+import { manualSyncError } from './lib/manual-sync'
 import { readOnboardingTaskState, type OnboardingTaskState } from './lib/onboarding'
 import {
   API_TOKEN_STORAGE_KEY,
@@ -315,6 +316,8 @@ export default function Popup() {
   const [stats, setStats] = useState<Stats>({ totalItems: 0, todayExtracted: 0 })
   const [remoteTotalItems, setRemoteTotalItems] = useState<number | null>(null)
   const [cloudHealthy, setCloudHealthy] = useState(false)
+  const [syncingNow, setSyncingNow] = useState(false)
+  const [forceSyncError, setForceSyncError] = useState('')
   const [extractMessage, setExtractMessage] = useState('')
   const [extractMessageLevel, setExtractMessageLevel] = useState<MessageLevel>('')
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(DEFAULT_SYNC_STATUS)
@@ -484,15 +487,14 @@ export default function Popup() {
   }
 
   const handleForceSync = async () => {
-    try {
-      await safeRuntimeMessage({ action: 'forceSync' })
-      await syncCloudStatus()
-    } catch {
-      setCloudHealthy(false)
-      setRemoteTotalItems(null)
-      setExtractMessage('扩展后台未就绪，请在扩展页点击“重新加载”')
-      setExtractMessageLevel('error')
-    }
+    if (syncingNow) return
+    setSyncingNow(true)
+    setForceSyncError('')
+    const error = await manualSyncError(() => safeRuntimeMessage({ action: 'forceSync' }))
+    setForceSyncError(error)
+    setSyncingNow(false)
+    // The status read is independent: a healthy snapshot doesn't confirm this click.
+    await syncCloudStatus()
   }
 
   const handleApplyToken = async () => {
@@ -684,9 +686,10 @@ export default function Popup() {
             <BoltIcon className="action-icon" />
             提取当前对话
           </button>
-          <button onClick={handleForceSync} className="action-btn action-btn-secondary">
+          {forceSyncError && <p className="message-box message-error" role="alert">{forceSyncError}</p>}
+          <button onClick={handleForceSync} disabled={syncingNow} className="action-btn action-btn-secondary">
             <RotateIcon className="action-icon" />
-            立即同步队列
+            {syncingNow ? '正在请求同步…' : '立即同步队列'}
           </button>
         </section>
 
