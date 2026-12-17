@@ -10,7 +10,7 @@ use crate::insights_manifest::{
     rotation_seed, route_plan_identity, source_revision, EventTimeWindow, InsightsManifest,
 };
 use anyhow::{Context, Result};
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use refine_core::infra::{llm_with_retry_policy_for, LlmClient, LlmRetryPolicy};
 use refine_core::knowledge::{
     Document, DocumentRepository, ItemRepository, ObservationDocumentMeta,
@@ -124,18 +124,37 @@ fn parse_llm_concurrency(raw: &str) -> Result<usize> {
         .ok_or_else(|| anyhow::anyhow!("REFINE_INSIGHTS_CONCURRENCY must be a positive integer"))
 }
 
+/// Coverage line that marks a backfilled report and what it leaves out.
+fn backfill_note(until: DateTime<Utc>) -> String {
+    format!(
+        "\n- 补跑: 窗口截止 {}，事后生成；补跑不复查也不更新实验卡片，实验复查以当期报告为准",
+        until
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d %H:%M %Z")
+    )
+}
+
 async fn persist_report(
     persisted_report: &str,
     all_snapshot: bool,
+    backfill_until: Option<DateTime<Utc>>,
     doc_store: &dyn DocumentRepository,
 ) -> Result<()> {
     let mut doc = Document::new("session-insights-v2", persisted_report);
     let kind = if all_snapshot { "Snapshot" } else { "Delta" };
-    doc.set_title(&format!(
-        "Session Insights v2 {} {}",
-        kind,
-        doc.created_at().format("%Y-%m-%d %H:%M")
-    ));
+    let title = match backfill_until {
+        Some(until) => format!(
+            "Session Insights v2 {} {}（补跑）",
+            kind,
+            until.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M")
+        ),
+        None => format!(
+            "Session Insights v2 {} {}",
+            kind,
+            doc.created_at().format("%Y-%m-%d %H:%M")
+        ),
+    };
+    doc.set_title(&title);
     doc.set_url(&format!(
         "insights-v2://{}/{}",
         kind.to_lowercase(),
@@ -153,6 +172,9 @@ pub struct InsightsOptions {
     pub all_snapshot: bool,
     pub with_prescription: bool,
     pub ingest: Option<IngestRunStatus>,
+    /// Backfill a missed period: the window ends here instead of now, and the
+    /// live experiment card is neither reviewed nor replaced.
+    pub until: Option<DateTime<Utc>>,
 }
 
 pub async fn handle_insights(
@@ -174,14 +196,20 @@ pub async fn handle_insights(
         .map(|client| client.cache_identity())
         .unwrap_or_else(|| "unknown".to_string());
     let source_revision = source_revision();
-    let cutoff = InsightsCheckpoint::reusable_cutoff(
-        options.period,
-        options.with_prescription,
-        &llm_identity,
-        INSIGHTS_PROMPT_IDENTITY,
-        &source_revision,
-    )?
-    .unwrap_or_else(Utc::now);
+    if options.until.is_some() && options.all_snapshot {
+        anyhow::bail!("--until 只用于补跑周期报告，不能与 --all 同用");
+    }
+    let cutoff = match options.until {
+        Some(until) => until,
+        None => InsightsCheckpoint::reusable_cutoff(
+            options.period,
+            options.with_prescription,
+            &llm_identity,
+            INSIGHTS_PROMPT_IDENTITY,
+            &source_revision,
+        )?
+        .unwrap_or_else(Utc::now),
+    };
     let snapshot = item_store
         .load_observation_window_snapshot(cutoff, options.period)
         .await
@@ -308,7 +336,10 @@ pub async fn handle_insights(
         previous_cluster,
         manifest.previous_window.as_ref(),
     );
-    let coverage = assess_coverage(&manifest, Utc::now(), options.ingest);
+    let mut coverage = assess_coverage(&manifest, Utc::now(), options.ingest);
+    if let Some(until) = options.until {
+        coverage.summary.push_str(&backfill_note(until));
+    }
     println!("数据覆盖:\n{}\n", coverage.summary);
     if disposition == WindowDisposition::PersistDeterministic {
         let deterministic = "# Session Insights Report\n\n## 稳定基线\n\n当前窗口没有可用于 LLM 路由分析的 eligible sessions；本报告仅保存可复现 manifest 与跨窗 inactivity/evidence-gap 事实。";
@@ -321,7 +352,13 @@ pub async fn handle_insights(
             &delta_summary,
         )?;
         println!("{}", persisted);
-        return persist_report(&persisted, options.all_snapshot, doc_store.as_ref()).await;
+        return persist_report(
+            &persisted,
+            options.all_snapshot,
+            options.until,
+            doc_store.as_ref(),
+        )
+        .await;
     }
 
     let client = llm_client
@@ -480,7 +517,7 @@ pub async fn handle_insights(
     );
     let combined = format!("{progress}{analyses}");
     let (experiment_review, may_propose_experiment) =
-        if options.with_prescription && !options.all_snapshot {
+        if options.with_prescription && !options.all_snapshot && options.until.is_none() {
             experiments::review_experiment(doc_store.as_ref(), cutoff, Some(&client)).await?
         } else {
             (None, false)
@@ -523,7 +560,13 @@ pub async fn handle_insights(
     )?;
     println!("{}", persisted_report);
 
-    persist_report(&persisted_report, options.all_snapshot, doc_store.as_ref()).await?;
+    persist_report(
+        &persisted_report,
+        options.all_snapshot,
+        options.until,
+        doc_store.as_ref(),
+    )
+    .await?;
     if may_propose_experiment {
         persist_experiment_card(&report, doc_store.as_ref()).await?;
     }

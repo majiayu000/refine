@@ -76,6 +76,7 @@ pub async fn run(
             ingest_failed,
             ingest_quarantined,
             ingest_incomplete,
+            until,
         } => {
             let llm_client = if all {
                 build_llm_client_from_env()?
@@ -96,6 +97,7 @@ pub async fn run(
                         ingest_quarantined,
                         ingest_incomplete,
                     ),
+                    until,
                 },
                 item_store,
                 doc_store,
