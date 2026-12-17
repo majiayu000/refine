@@ -76,9 +76,15 @@ pub async fn run(
             ingest_failed,
             ingest_quarantined,
             ingest_incomplete,
+            until,
         } => {
-            // The handler decides after loading the windows whether synthesis is needed.
-            let llm_client = refine_core::infra::build_llm_client_from_env();
+            // The handler decides after loading the windows whether synthesis
+            // is needed; periodic reports use the weekly client's output budget.
+            let llm_client = if all {
+                refine_core::infra::build_llm_client_from_env()
+            } else {
+                refine_core::infra::build_weekly_insights_llm_client_from_env()
+            };
             let item_store: Arc<dyn ItemRepository> = store.clone();
             let doc_store: Arc<dyn DocumentRepository> = store.clone();
             handle_insights(
@@ -91,6 +97,7 @@ pub async fn run(
                         ingest_quarantined,
                         ingest_incomplete,
                     ),
+                    until,
                 },
                 item_store,
                 doc_store,

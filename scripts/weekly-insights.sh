@@ -112,3 +112,9 @@ if [[ ${#FAILED_STEPS[@]} -gt 0 ]]; then
   log "ERROR: run finished with failures: ${FAILED_STEPS[*]}"
   exit 1
 fi
+
+# catch-up.sh reruns a missed or failed weekly report until this marker is
+# newer than the latest Sunday slot.
+state_dir="${REFINE_STATE_DIR:-${HOME}/.refine}"
+mkdir -p "$state_dir"
+date -u +%Y-%m-%dT%H:%M:%SZ > "${state_dir}/last-weekly-ok"

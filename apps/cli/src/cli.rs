@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::fmt;
 use std::path::PathBuf;
@@ -179,6 +180,9 @@ pub enum Commands {
         /// 上一步导入报告未完成但计数读不出；报告写明采集不完整
         #[arg(long, conflicts_with_all = ["ingest_failed", "ingest_quarantined"])]
         ingest_incomplete: bool,
+        /// 补跑漏掉的一期：窗口截止于这个 RFC3339 时刻（如 2026-11-29T09:00:00+08:00）；补跑不复查也不更新实验卡片
+        #[arg(long, conflicts_with = "all", value_parser = parse_until)]
+        until: Option<DateTime<Utc>>,
     },
     /// Deterministic cognitive portrait data and quality operations.
     CognitivePortrait {
@@ -257,6 +261,18 @@ impl Commands {
             }
         )
     }
+}
+
+fn parse_until(raw: &str) -> Result<DateTime<Utc>, String> {
+    let until = DateTime::parse_from_rfc3339(raw)
+        .map_err(|error| {
+            format!("需要带时区的 RFC3339 时刻，如 2026-11-29T09:00:00+08:00: {error}")
+        })?
+        .with_timezone(&Utc);
+    if until >= Utc::now() {
+        return Err("--until 必须早于现在；当期请不带 --until 运行".into());
+    }
+    Ok(until)
 }
 
 #[cfg(test)]
@@ -357,6 +373,31 @@ mod tests {
         };
         assert_eq!((ingest_failed, ingest_quarantined), (Some(5), Some(3)));
         assert!(Cli::try_parse_from(["refine", "insights", "--ingest-failed", "5"]).is_err());
+    }
+
+    #[test]
+    fn insights_until_is_a_past_rfc3339_time_and_excludes_all() {
+        let cli =
+            Cli::try_parse_from(["refine", "insights", "--until", "2026-11-29T09:00:00+08:00"])
+                .unwrap();
+        let Commands::Insights { until, .. } = cli.command else {
+            panic!("expected insights");
+        };
+        assert_eq!(until.unwrap().to_rfc3339(), "2026-11-29T01:00:00+00:00");
+
+        for bad in [
+            vec!["refine", "insights", "--until", "2026-11-29"],
+            vec!["refine", "insights", "--until", "2999-01-01T00:00:00Z"],
+            vec![
+                "refine",
+                "insights",
+                "--all",
+                "--until",
+                "2026-11-29T09:00:00+08:00",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(&bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

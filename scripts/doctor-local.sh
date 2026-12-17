@@ -16,6 +16,8 @@ EOF
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=scripts/local-ui-contract.sh
 source "${repo_root}/scripts/local-ui-contract.sh"
+# shellcheck source=scripts/runtime-script-names.sh
+source "${repo_root}/scripts/runtime-script-names.sh"
 server_url="${REFINE_SERVER_URL:-http://127.0.0.1:21567}"
 ui_url="${REFINE_UI_URL:-$REFINE_INSTALLED_UI_ORIGIN}"
 ui_origin=""
@@ -636,17 +638,7 @@ check_unattended_llm_env() {
 
 check_runtime_scripts() {
   local name source installed source_hash installed_hash owner_uid mode directory
-  local runtime_scripts=(
-    collect-cognitive-portrait.sh
-    cognitive-portrait.sh
-    daily-refresh.sh
-    load-llm-env.sh
-    quota-time.sh
-    run-refine-server.sh
-    runtime-job-lock.sh
-    validate-cognitive-portrait.sh
-    weekly-insights.sh
-  )
+  local runtime_scripts=("${REFINE_RUNTIME_SCRIPTS[@]}")
 
   for directory in "${HOME}/.refine" "${HOME}/.refine/scripts"; do
     if [[ -L "$directory" || ! -d "$directory" ]]; then
@@ -776,6 +768,8 @@ check_launch_agent com.lifcc.refine-daily-ingest \
   /bin/bash "${HOME}/.refine/scripts/daily-refresh.sh"
 check_launch_agent com.lifcc.refine-weekly-insights \
   /bin/bash "${HOME}/.refine/scripts/weekly-insights.sh"
+check_launch_agent com.lifcc.refine-catch-up \
+  /bin/bash "${HOME}/.refine/scripts/catch-up.sh"
 check_runtime_scripts
 if [[ "$ui_dev_enabled" == "1" ]]; then
   check_launch_agent com.lifcc.refine-ui-dev

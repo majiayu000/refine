@@ -1,5 +1,6 @@
-//! A saved rolling prescription advances the experiment pointer even when the
-//! current window has no eligible sessions. This runs the real CLI offline.
+//! A card is reviewed over its own seven-day window, which the review states,
+//! so a saved inactive period keeps it instead of erasing the experiment.
+//! This runs the real CLI offline.
 use chrono::{Duration, Utc};
 use refine_core::{infra::SqliteStore, session::EXPERIMENT_CARD_URL};
 use rusqlite::{params, Connection};
@@ -80,7 +81,7 @@ impl Fixture {
 }
 
 #[test]
-fn saved_inactive_prescription_does_not_leave_an_older_experiment_for_next_week() {
+fn saved_inactive_prescription_keeps_the_card_for_its_own_window_review() {
     let f = Fixture::new();
     f.seed_session(9);
     let result = f.run(&["--period", "7", "--prescription"], true);
@@ -91,8 +92,8 @@ fn saved_inactive_prescription_does_not_leave_an_older_experiment_for_next_week(
     );
     assert_eq!(f.saved_reports(), 1);
     assert!(
-        !f.has_card(),
-        "an older experiment is still available as last week's card"
+        f.has_card(),
+        "an inactive period erased the experiment before its review"
     );
 }
 

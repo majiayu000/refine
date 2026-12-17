@@ -23,6 +23,7 @@ pub trait LlmClient: Send + Sync {
         &self,
         prompt: &str,
         system: Option<&str>,
+        _max_output_tokens: u64,
     ) -> InfraResult<LlmCompletion> {
         self.complete(prompt, system)
             .await
@@ -63,12 +64,21 @@ pub trait LlmClient: Send + Sync {
 ///
 /// 每个优先级只读取自己的 key、model 和 URL，避免跨配置组拼接。
 pub fn build_llm_client_from_env() -> Option<Arc<dyn LlmClient>> {
+    build_llm_client(false)
+}
+
+pub fn build_weekly_insights_llm_client_from_env() -> Option<Arc<dyn LlmClient>> {
+    build_llm_client(true)
+}
+
+fn build_llm_client(weekly_insights: bool) -> Option<Arc<dyn LlmClient>> {
+    let openai = |config| build_openai_client(config, weekly_insights);
     command_client_from_env()
         .or_else(|| explicit_anthropic_config_from_env().map(build_anthropic_client))
-        .or_else(|| explicit_openai_config_from_env().map(build_openai_client))
-        .or_else(|| base_openai_config_from_env().map(build_openai_client))
+        .or_else(|| explicit_openai_config_from_env().map(openai))
+        .or_else(|| base_openai_config_from_env().map(openai))
         .or_else(|| ambient_anthropic_config_from_env().map(build_anthropic_client))
-        .or_else(|| ambient_openai_config_from_env().map(build_openai_client))
+        .or_else(|| ambient_openai_config_from_env().map(openai))
 }
 
 fn command_client_from_env() -> Option<Arc<dyn LlmClient>> {
@@ -94,13 +104,17 @@ fn build_anthropic_client(config: LlmEnvConfig) -> Arc<dyn LlmClient> {
     Arc::new(client)
 }
 
-fn build_openai_client(config: LlmEnvConfig) -> Arc<dyn LlmClient> {
+fn build_openai_client(config: LlmEnvConfig, weekly_insights: bool) -> Arc<dyn LlmClient> {
     let mut client = OpenAIClient::new(&config.api_key);
     if let Some(model) = config.model {
         client = client.with_model(&model);
     }
     if let Some(base_url) = config.base_url {
         client = client.with_base_url(&base_url);
+    }
+    if weekly_insights && client.model.eq_ignore_ascii_case("glm-5.3-flash") {
+        // Max reasoning can consume the completion budget before the report begins.
+        client.reasoning_effort = Some("low");
     }
     Arc::new(client)
 }
@@ -143,10 +157,11 @@ impl ClaudeClient {
         &self,
         prompt: &str,
         system: Option<&str>,
+        max_output_tokens: u64,
     ) -> InfraResult<LlmCompletion> {
         let mut body = serde_json::json!({
             "model": self.model,
-            "max_tokens": PROVIDER_MAX_OUTPUT_TOKENS,
+            "max_tokens": max_output_tokens,
             "messages": [{"role": "user", "content": prompt}]
         });
 
@@ -191,7 +206,7 @@ impl LlmClient for ClaudeClient {
     }
 
     async fn complete(&self, prompt: &str, system: Option<&str>) -> InfraResult<String> {
-        self.request_completion(prompt, system)
+        self.request_completion(prompt, system, PROVIDER_MAX_OUTPUT_TOKENS)
             .await
             .map(|completion| completion.content)
     }
@@ -200,8 +215,10 @@ impl LlmClient for ClaudeClient {
         &self,
         prompt: &str,
         system: Option<&str>,
+        max_output_tokens: u64,
     ) -> InfraResult<LlmCompletion> {
-        self.request_completion(prompt, system).await
+        self.request_completion(prompt, system, max_output_tokens)
+            .await
     }
 
     fn usage_ledger_path(&self) -> InfraResult<Option<PathBuf>> {
@@ -219,6 +236,7 @@ pub struct OpenAIClient {
     model: String,
     base_url: String,
     budget: LlmRunBudget,
+    reasoning_effort: Option<&'static str>,
 }
 
 impl OpenAIClient {
@@ -229,6 +247,7 @@ impl OpenAIClient {
             model: "gpt-4o".to_string(),
             base_url: "https://api.openai.com".to_string(),
             budget: LlmRunBudget::from_env(),
+            reasoning_effort: None,
         }
     }
 
@@ -246,6 +265,7 @@ impl OpenAIClient {
         &self,
         prompt: &str,
         system: Option<&str>,
+        max_output_tokens: u64,
     ) -> InfraResult<LlmCompletion> {
         let mut messages = Vec::new();
 
@@ -254,11 +274,14 @@ impl OpenAIClient {
         }
         messages.push(serde_json::json!({"role": "user", "content": prompt}));
 
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "model": self.model,
             "messages": messages,
-            "max_tokens": PROVIDER_MAX_OUTPUT_TOKENS
+            "max_tokens": max_output_tokens
         });
+        if let Some(effort) = self.reasoning_effort {
+            body["reasoning_effort"] = serde_json::json!(effort);
+        }
 
         let resp = self
             .client
@@ -288,15 +311,20 @@ impl OpenAIClient {
 #[async_trait]
 impl LlmClient for OpenAIClient {
     fn cache_identity(&self) -> String {
-        format!(
+        let mut identity = format!(
             "openai:{}:{}",
             self.model,
             endpoint_identity(&self.base_url)
-        )
+        );
+        if let Some(effort) = self.reasoning_effort {
+            identity.push_str(":reasoning-");
+            identity.push_str(effort);
+        }
+        identity
     }
 
     async fn complete(&self, prompt: &str, system: Option<&str>) -> InfraResult<String> {
-        self.request_completion(prompt, system)
+        self.request_completion(prompt, system, PROVIDER_MAX_OUTPUT_TOKENS)
             .await
             .map(|completion| completion.content)
     }
@@ -305,8 +333,10 @@ impl LlmClient for OpenAIClient {
         &self,
         prompt: &str,
         system: Option<&str>,
+        max_output_tokens: u64,
     ) -> InfraResult<LlmCompletion> {
-        self.request_completion(prompt, system).await
+        self.request_completion(prompt, system, max_output_tokens)
+            .await
     }
 
     fn usage_ledger_path(&self) -> InfraResult<Option<PathBuf>> {

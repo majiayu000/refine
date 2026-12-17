@@ -2,6 +2,7 @@
 //!
 //! 将 9740 条 observation 按项目分组、去重、统计，无 LLM 调用
 
+use super::facet_sections::{extract_section_items, extract_section_items_capped};
 use super::project_identity::{ProjectIdentityResolver, ProjectResolution};
 use crate::knowledge::{Item, ItemType};
 use serde::{Deserialize, Serialize};
@@ -367,9 +368,13 @@ pub fn cluster_observations_with_resolver(
             total_summaries += 1;
             let content = item.content();
             let excerpt: String = content.chars().take(300).collect();
-            cluster
-                .summary_excerpts
-                .push(format!("【{}】{}", item.title(), excerpt));
+            let progress = extract_section_items(content, "进展");
+            let mut summary = format!("【{}】{}", item.title(), excerpt);
+            for entry in &progress {
+                summary.push_str("\n进展记录：");
+                summary.push_str(entry);
+            }
+            cluster.summary_excerpts.push(summary);
 
             // 提取认知水平和协作模式
             for tag in tags {
@@ -403,9 +408,7 @@ pub fn cluster_observations_with_resolver(
             cluster
                 .patterns
                 .extend(extract_section_items(content, "模式"));
-            cluster
-                .progress_items
-                .extend(extract_section_items(content, "进展"));
+            cluster.progress_items.extend(progress);
             cluster
                 .question_items
                 .extend(extract_section_items(content, "问题"));
@@ -500,31 +503,6 @@ fn dedup_titles(titles: Vec<String>) -> Vec<String> {
             .or_insert(normalized);
     }
     unique.into_values().collect()
-}
-
-fn extract_section_items(content: &str, section_name: &str) -> Vec<String> {
-    extract_section_items_capped(content, section_name, usize::MAX)
-}
-
-fn extract_section_items_capped(content: &str, section_name: &str, limit: usize) -> Vec<String> {
-    let mut in_section = false;
-    let mut items = Vec::new();
-    for line in content.lines() {
-        if items.len() >= limit {
-            break;
-        }
-        let trimmed = line.trim();
-        if trimmed.ends_with(':') && !trimmed.starts_with('-') {
-            in_section = trimmed.trim_end_matches(':') == section_name;
-            continue;
-        }
-        if in_section && trimmed.starts_with("- ") {
-            items.push(trimmed.trim_start_matches("- ").to_string());
-        } else if in_section && !trimmed.is_empty() && !trimmed.starts_with("- ") {
-            in_section = false;
-        }
-    }
-    items
 }
 
 fn is_cognitive_level(tag: &str) -> bool {

@@ -69,8 +69,13 @@ impl LlmRunBudget {
         self.max_attempts
     }
 
-    pub(crate) fn reserve(&self, prompt: &str, system: &str) -> InfraResult<LlmBudgetReservation> {
-        let token_ceiling = request_token_ceiling(prompt, system);
+    pub(crate) fn reserve(
+        &self,
+        prompt: &str,
+        system: &str,
+        max_output_tokens: u64,
+    ) -> InfraResult<LlmBudgetReservation> {
+        let token_ceiling = request_token_ceiling(prompt, system, max_output_tokens);
         let mut state = self.state.lock().map_err(|_| {
             InfraError::LlmRequest("LLM run budget state lock poisoned".to_string())
         })?;
@@ -114,10 +119,10 @@ impl LlmRunBudget {
     }
 }
 
-fn request_token_ceiling(prompt: &str, system: &str) -> u64 {
+fn request_token_ceiling(prompt: &str, system: &str, max_output_tokens: u64) -> u64 {
     (prompt.len() as u64)
         .saturating_add(system.len() as u64)
-        .saturating_add(PROVIDER_MAX_OUTPUT_TOKENS)
+        .saturating_add(max_output_tokens)
         .saturating_add(CHAT_FRAMING_TOKEN_CEILING)
 }
 
@@ -150,10 +155,16 @@ mod tests {
     #[test]
     fn attempt_limit_rejects_before_the_next_provider_call() {
         let budget = LlmRunBudget::with_limits(2, u64::MAX);
-        budget.reserve("a", "b").unwrap();
-        budget.reserve("a", "b").unwrap();
+        budget
+            .reserve("a", "b", PROVIDER_MAX_OUTPUT_TOKENS)
+            .unwrap();
+        budget
+            .reserve("a", "b", PROVIDER_MAX_OUTPUT_TOKENS)
+            .unwrap();
 
-        let error = budget.reserve("a", "b").unwrap_err();
+        let error = budget
+            .reserve("a", "b", PROVIDER_MAX_OUTPUT_TOKENS)
+            .unwrap_err();
         assert!(matches!(
             error,
             InfraError::LlmBudgetExceeded {
@@ -167,11 +178,15 @@ mod tests {
 
     #[test]
     fn in_flight_reservations_cannot_overbook_token_budget() {
-        let one_request = request_token_ceiling("prompt", "system");
+        let one_request = request_token_ceiling("prompt", "system", PROVIDER_MAX_OUTPUT_TOKENS);
         let budget = LlmRunBudget::with_limits(10, one_request * 2 - 1);
-        budget.reserve("prompt", "system").unwrap();
+        budget
+            .reserve("prompt", "system", PROVIDER_MAX_OUTPUT_TOKENS)
+            .unwrap();
 
-        let error = budget.reserve("prompt", "system").unwrap_err();
+        let error = budget
+            .reserve("prompt", "system", PROVIDER_MAX_OUTPUT_TOKENS)
+            .unwrap_err();
         assert!(matches!(
             error,
             InfraError::LlmBudgetExceeded {
@@ -183,23 +198,29 @@ mod tests {
 
     #[test]
     fn exact_usage_replaces_the_conservative_reservation() {
-        let one_request = request_token_ceiling("prompt", "system");
+        let one_request = request_token_ceiling("prompt", "system", PROVIDER_MAX_OUTPUT_TOKENS);
         let budget = LlmRunBudget::with_limits(10, one_request + 20);
-        let reservation = budget.reserve("prompt", "system").unwrap();
+        let reservation = budget
+            .reserve("prompt", "system", PROVIDER_MAX_OUTPUT_TOKENS)
+            .unwrap();
         budget.settle(reservation, Some(&usage(10))).unwrap();
 
-        budget.reserve("x", "y").unwrap();
+        budget
+            .reserve("x", "y", PROVIDER_MAX_OUTPUT_TOKENS)
+            .unwrap();
     }
 
     #[test]
     fn failed_or_unreported_attempt_retains_its_full_reservation() {
-        let one_request = request_token_ceiling("prompt", "system");
+        let one_request = request_token_ceiling("prompt", "system", PROVIDER_MAX_OUTPUT_TOKENS);
         let budget = LlmRunBudget::with_limits(10, one_request * 2 - 1);
-        let reservation = budget.reserve("prompt", "system").unwrap();
+        let reservation = budget
+            .reserve("prompt", "system", PROVIDER_MAX_OUTPUT_TOKENS)
+            .unwrap();
         budget.settle(reservation, None).unwrap();
 
         assert!(matches!(
-            budget.reserve("prompt", "system"),
+            budget.reserve("prompt", "system", PROVIDER_MAX_OUTPUT_TOKENS),
             Err(InfraError::LlmBudgetExceeded {
                 resource: "provider_tokens",
                 ..
@@ -210,7 +231,7 @@ mod tests {
     #[test]
     fn request_ceiling_uses_utf8_bytes_and_fixed_provider_caps() {
         assert_eq!(
-            request_token_ceiling("你", "好"),
+            request_token_ceiling("你", "好", PROVIDER_MAX_OUTPUT_TOKENS),
             6 + PROVIDER_MAX_OUTPUT_TOKENS + CHAT_FRAMING_TOKEN_CEILING
         );
     }
