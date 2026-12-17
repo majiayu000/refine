@@ -189,6 +189,8 @@ pub enum Commands {
         #[command(subcommand)]
         command: CognitivePortraitCommands,
     },
+    /// Check the full-text index against the items table and rebuild it if it fails (daily refresh).
+    CheckSearchIndex,
     /// Audit historical session observations that have no Document link.
     AuditItemLinks {
         /// Expected deployed detached-row baseline; requires --cutoff.

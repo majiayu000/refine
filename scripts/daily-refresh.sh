@@ -101,6 +101,16 @@ if [ "$DOW" = "7" ]; then
   fi
 fi
 
+# The index check used to run on every database open, holding the write lock
+# for a full index scan. Once a day it also compares the index with items.
+echo "Step 3b: search index check"
+index_rc=0
+refine check-search-index 2>&1 || index_rc=$?
+if [ "$index_rc" -ne 0 ]; then
+  echo "ERROR: Step 3b search index check failed with exit code ${index_rc}" >&2
+  FAILED_STEPS+=("search index check")
+fi
+
 echo "Step 4: wal checkpoint"
 if [ -n "${REFINE_DB_PATH:-}" ]; then
   db_path="$REFINE_DB_PATH"
