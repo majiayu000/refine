@@ -31,8 +31,12 @@ pub enum Commands {
         #[arg(long, conflicts_with_all = ["since", "all"])]
         require_advice: bool,
     },
-    /// One-line briefing (add to .zshrc)
-    Motd,
+    /// One-line briefing (add to .zshrc); shows a cached copy and refreshes it in the background
+    Motd {
+        /// Render into the cache without printing (what a stale cache starts)
+        #[arg(long, hide = true)]
+        refresh: bool,
+    },
     /// Full ASCII dashboard
     Dashboard {
         /// View observations since date (YYYY-MM-DD) without updating canonical history

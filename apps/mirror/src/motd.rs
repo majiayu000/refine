@@ -1,9 +1,11 @@
 use crate::config::{ensure_mirror_dir, mirror_dir};
 use crate::lang::{self, t, Lang};
+use crate::motd_cache::MotdCache;
 use crate::score::{load_recent_scores, ScoreResult, ScoreScope, Signal};
 use anyhow::Result;
 use chrono::{Datelike, Local, Utc, Weekday};
 use serde::{Deserialize, Serialize};
+use std::fmt::Write as _;
 use std::io::{Read, Write};
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -236,12 +238,31 @@ fn select_tip(tips: &[Tip], dimension: &str) -> String {
     t!("Stay curious", "保持好奇心").to_string()
 }
 
-pub fn handle_motd(db_path: &std::path::Path) -> Result<()> {
-    let scored = print_score_line(db_path);
-    if let Some(line) = experiment_line(db_path) {
-        println!("{line}");
+/// `mirror motd`: renders, prints and caches the briefing. With `refresh` it
+/// only renders into the cache and prints nothing: that is the detached run a
+/// stale cache starts, and the caller holds the cache's lock for it.
+pub fn handle_motd(db_path: &std::path::Path, cache: &MotdCache, refresh: bool) -> Result<()> {
+    let inputs = cache.inputs();
+    let (text, scored) = render_motd(db_path);
+    if !refresh {
+        print!("{text}");
+    }
+    if scored.is_ok() {
+        cache.write(&text, inputs)?;
     }
     scored
+}
+
+/// The briefing text, and the score line's error if it failed (the experiment
+/// line is still rendered then).
+fn render_motd(db_path: &std::path::Path) -> (String, Result<()>) {
+    let mut out = String::new();
+    let scored = score_line(db_path, &mut out);
+    if let Some(line) = experiment_line(db_path) {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    (out, scored)
 }
 
 const EXPERIMENT_LINE_CHARS: usize = 120;
@@ -280,18 +301,19 @@ fn format_experiment_line(card: &str) -> Option<String> {
     ))
 }
 
-fn print_score_line(db_path: &std::path::Path) -> Result<()> {
+fn score_line(db_path: &std::path::Path, out: &mut String) -> Result<()> {
     let targets = crate::config::load().targets;
     let scope = ScoreScope::canonical(db_path, &targets, Utc::now(), &Default::default())?;
     let scores = load_recent_scores(2, &scope)?;
     if scores.is_empty() {
-        println!(
+        writeln!(
+            out,
             "🪞 {}",
             t!(
                 "No data yet. Run `mirror score` first",
                 "暂无数据，运行 mirror score 生成首次评分"
             )
-        );
+        )?;
         return Ok(());
     }
 
@@ -365,7 +387,8 @@ fn print_score_line(db_path: &std::path::Path) -> Result<()> {
         .map(|s| format!(" {}", s))
         .unwrap_or_default();
 
-    println!(
+    writeln!(
+        out,
         "🪞 {experimental} {d}{de}{dt} {b}{be}{bt} {c}{ce}{ct}{streak} | {tip}{advice_stale}{stale}",
         experimental = t!("Experimental", "实验性"),
         d = t!("Depth", "深度"),
@@ -381,12 +404,12 @@ fn print_score_line(db_path: &std::path::Path) -> Result<()> {
         tip = tip,
         advice_stale = advice_stale_suffix,
         stale = stale_suffix,
-    );
+    )?;
     if let Some(milestone) = crate::score::streak::milestone_message(streak) {
-        println!("  {}", milestone);
+        writeln!(out, "  {}", milestone)?;
     }
     if let Some(reminder) = weekly_reminder() {
-        println!("{}", reminder);
+        writeln!(out, "{}", reminder)?;
     }
     Ok(())
 }
