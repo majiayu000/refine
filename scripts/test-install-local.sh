@@ -876,7 +876,7 @@ fi
 legacy_repo="${TEST_ROOT}/legacy repo"
 mkdir -p "${legacy_repo}/scripts" "${legacy_repo}/apps/cli" \
   "${legacy_repo}/apps/mirror" "${legacy_repo}/apps/server"
-for name in install-local.sh local-ui-contract.sh load-llm-env.sh configure-llm-env.sh; do
+for name in install-local.sh local-ui-contract.sh load-llm-env.sh configure-llm-env.sh runtime-script-names.sh launch-agent-plists.sh; do
   cp "${SCRIPT_DIR}/${name}" "${legacy_repo}/scripts/${name}"
 done
 printf '%s\n' '.env' > "${legacy_repo}/.gitignore"
