@@ -151,7 +151,9 @@ async fn persist_report(
         None => format!(
             "Session Insights v2 {} {}",
             kind,
-            doc.created_at().format("%Y-%m-%d %H:%M")
+            doc.created_at()
+                .with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M")
         ),
     };
     doc.set_title(&title);
@@ -583,7 +585,9 @@ async fn persist_experiment_card(report: &str, doc_store: &dyn DocumentRepositor
     let mut doc = Document::new("session-insights-experiment", &card);
     doc.set_title(&format!(
         "认知假设卡片 {}",
-        doc.created_at().format("%Y-%m-%d")
+        doc.created_at()
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d")
     ));
     doc.set_url(EXPERIMENT_CARD_URL);
     doc_store.save(&doc).await.context("保存认知假设卡片失败")?;
