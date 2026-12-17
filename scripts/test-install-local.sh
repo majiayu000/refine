@@ -319,17 +319,9 @@ if grep -Fq "$api_token" "${test_home}/Library/LaunchAgents/com.lifcc.refine-ser
   fail 'token-mode plist contains the API token value'
 fi
 
-runtime_scripts=(
-  collect-cognitive-portrait.sh
-  cognitive-portrait.sh
-  daily-refresh.sh
-  load-llm-env.sh
-  quota-time.sh
-  run-refine-server.sh
-  runtime-job-lock.sh
-  validate-cognitive-portrait.sh
-  weekly-insights.sh
-)
+# shellcheck source=scripts/runtime-script-names.sh
+source "${SCRIPT_DIR}/runtime-script-names.sh"
+runtime_scripts=("${REFINE_RUNTIME_SCRIPTS[@]}")
 for name in "${runtime_scripts[@]}"; do
   installed="${test_home}/.refine/scripts/${name}"
   [[ -x "$installed" ]] || fail "runtime script was not installed: ${name}"
@@ -349,6 +341,7 @@ launch_agents="${test_home}/Library/LaunchAgents"
 server_plist="${launch_agents}/com.lifcc.refine-server.plist"
 daily_plist="${launch_agents}/com.lifcc.refine-daily-ingest.plist"
 weekly_plist="${launch_agents}/com.lifcc.refine-weekly-insights.plist"
+catch_up_plist="${launch_agents}/com.lifcc.refine-catch-up.plist"
 portrait_plist="${launch_agents}/com.lifcc.refine-cognitive-portrait.plist"
 
 grep -Fq "${test_home}/.refine/scripts/run-refine-server.sh" "$server_plist" \
@@ -359,6 +352,12 @@ grep -Fq "${test_home}/.refine/scripts/daily-refresh.sh" "$daily_plist" \
   || fail 'daily LaunchAgent does not use the installed script'
 grep -Fq "${test_home}/.refine/scripts/weekly-insights.sh" "$weekly_plist" \
   || fail 'weekly LaunchAgent does not use the installed script'
+grep -Fq "${test_home}/.refine/scripts/catch-up.sh" "$catch_up_plist" \
+  || fail 'catch-up LaunchAgent does not use the installed script'
+grep -Fq '<key>RunAtLoad</key>' "$catch_up_plist" \
+  || fail 'catch-up LaunchAgent does not run at login'
+grep -Fq '<key>StartInterval</key>' "$catch_up_plist" \
+  || fail 'catch-up LaunchAgent does not repeat'
 grep -Fq "${test_home}/.refine/scripts/cognitive-portrait.sh" "$portrait_plist" \
   || fail 'cognitive portrait LaunchAgent does not use the installed script'
 grep -Fq '<key>REFINE_ROOT</key>' "$portrait_plist" \
