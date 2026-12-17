@@ -111,6 +111,7 @@ fn source_validated_items(
     let mut excluded_observations = 0usize;
     let cohort_items: Vec<Item> = items
         .iter()
+        .filter(|item| item.item_type() == ItemType::Observation)
         .filter_map(|item| match item.document_id() {
             None => Some(item.clone()),
             Some(document_id) => {

@@ -9,6 +9,7 @@ mod chunking;
 mod clustering;
 mod discovery;
 mod evidence;
+mod experiment_card;
 mod facet_sections;
 mod facets;
 mod filter;
@@ -35,6 +36,9 @@ pub use discovery::{discover_sessions, discover_sessions_in, DiscoveredSession};
 pub use evidence::{
     prune_unknown_evidence_ids, session_projection_evidence, validate_facet_evidence, FacetEvidence,
 };
+pub use experiment_card::{
+    experiment_card_action, experiment_card_signal, extract_experiment_card, EXPERIMENT_CARD_URL,
+};
 pub use facets::{
     build_facet_prompt, facet_recipe_identity, facet_request_bytes, facets_to_items,
     facets_to_items_with_mode, facets_to_items_with_mode_and_identity, parse_facet_response,
@@ -56,10 +60,9 @@ pub use remem_archive::{
 };
 pub use report::{
     attach_experiment_review, build_final_prompt, build_final_prompt_with_delta,
-    build_final_prompt_with_delta_and_budget, build_growth_prompt, experiment_card_action,
-    experiment_card_signal, extract_experiment_card, format_data_quality_stats,
+    build_final_prompt_with_delta_and_budget, build_growth_prompt, format_data_quality_stats,
     merge_route_results, merge_route_results_with_budget, CoverageNote, ReportGuidance,
-    RouteResult, EXPERIMENT_CARD_URL, INSIGHTS_SYSTEM_PROMPT, ROUTE_SYSTEM_PROMPT,
+    RouteResult, INSIGHTS_SYSTEM_PROMPT, ROUTE_SYSTEM_PROMPT,
 };
 pub use source_cohort::{
     cluster_session_observation_windows, cluster_session_observations,

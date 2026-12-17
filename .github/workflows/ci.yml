@@ -48,6 +48,7 @@ jobs:
           bash scripts/test-llm-env.sh
           bash scripts/test-install-local.sh
           bash scripts/test-runtime-wrappers.sh
+          bash scripts/test-weekly-insights.sh
           bash scripts/test-local-ui-contract.sh
           node --test scripts/eval_recommendations.test.mjs
 

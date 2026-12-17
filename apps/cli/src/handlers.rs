@@ -78,12 +78,12 @@ pub async fn run(
             ingest_incomplete,
             until,
         } => {
+            // The handler decides after loading the windows whether synthesis
+            // is needed; periodic reports use the weekly client's output budget.
             let llm_client = if all {
-                build_llm_client_from_env()?
+                refine_core::infra::build_llm_client_from_env()
             } else {
-                refine_core::infra::build_weekly_insights_llm_client_from_env().ok_or_else(|| {
-                    anyhow::anyhow!("未配置周报 LLM API Key，请设置 REFINE_ANTHROPIC_API_KEY、REFINE_OPENAI_API_KEY 或 BASE_API_KEY")
-                })?
+                refine_core::infra::build_weekly_insights_llm_client_from_env()
             };
             let item_store: Arc<dyn ItemRepository> = store.clone();
             let doc_store: Arc<dyn DocumentRepository> = store.clone();
@@ -101,7 +101,7 @@ pub async fn run(
                 },
                 item_store,
                 doc_store,
-                Some(llm_client),
+                llm_client,
             )
             .await
         }

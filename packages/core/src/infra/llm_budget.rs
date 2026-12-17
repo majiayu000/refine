@@ -65,6 +65,10 @@ impl LlmRunBudget {
         }
     }
 
+    pub fn max_attempts(&self) -> u64 {
+        self.max_attempts
+    }
+
     pub(crate) fn reserve(
         &self,
         prompt: &str,

@@ -12,6 +12,7 @@ import {
   Search,
 } from 'lucide-react'
 import { useStore } from '../lib/store'
+import { spotlightRecent } from '../lib/spotlight-recent'
 import { cn } from '../lib/utils'
 import { getApiClient } from '../lib/api/client'
 import type { Item } from '../lib/api/types'
@@ -25,33 +26,57 @@ interface SpotlightProps {
 export function Spotlight({ isOpen, onClose }: SpotlightProps) {
   const api = getApiClient()
   const [query, setQuery] = useState('')
-  const [results, setResults] = useState<Item[]>([])
+  const [matches, setMatches] = useState<Item[]>([])
   const [selectedIndex, setSelectedIndex] = useState(0)
-  const [isSearching, setIsSearching] = useState(false)
+  const [searchStatus, setSearchStatus] = useState<'idle' | 'searching' | 'failed'>('idle')
+  const [retryCount, setRetryCount] = useState(0)
+  const failedSearch = useRef<{ api: typeof api; query: string; retryCount: number } | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
-  const { selectItem, items } = useStore()
+  const resultRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const { selectItem, items, isLoading, listStatus } = useStore()
+  const recent = isOpen ? spotlightRecent(query, { items, isLoading, listStatus }) : null
+  const results = recent?.rows ?? matches
+  const isSearching = !recent && searchStatus === 'searching'
+
+  const retrySearch = () => {
+    inputRef.current?.focus()
+    setRetryCount(count => count + 1)
+  }
 
   useEffect(() => {
+    // List snapshots still invalidate live hits (e.g. after a delete), but
+    // they are not a retry of a failed search. Only remember this attempt.
+    const failed = failedSearch.current
+    if (isOpen && failed && failed.api === api && failed.query === query && failed.retryCount === retryCount) {
+      return
+    }
+    failedSearch.current = null
+
     let active = true
     if (!isOpen) {
-      setIsSearching(false)
+      setSearchStatus('idle')
       return
     }
     if (!query.trim()) {
-      setResults(items.slice(0, 6))
-      setIsSearching(false)
+      setMatches([])
+      setSearchStatus('idle')
       return
     }
 
+    // The previous rows must not be selectable while the new query is pending.
+    setMatches([])
+    setSearchStatus('searching')
     const timer = setTimeout(async () => {
-      setIsSearching(true)
       try {
         const result = await api.searchItems(query, 10)
-        if (active) setResults(result.items)
+        if (!active) return
+        setMatches(result.items)
+        setSearchStatus('idle')
       } catch {
-        if (active) setResults([])
-      } finally {
-        if (active) setIsSearching(false)
+        // An unavailable service is not a successful search with zero matches.
+        if (!active) return
+        failedSearch.current = { api, query, retryCount }
+        setSearchStatus('failed')
       }
     }, 140)
 
@@ -59,13 +84,14 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
       active = false
       clearTimeout(timer)
     }
-  }, [api, query, items, isOpen])
+  }, [api, query, items, isOpen, retryCount])
 
   useEffect(() => {
     if (isOpen) {
       setQuery('')
       setSelectedIndex(0)
-      setTimeout(() => inputRef.current?.focus(), 50)
+      const timer = setTimeout(() => inputRef.current?.focus(), 50)
+      return () => clearTimeout(timer)
     }
   }, [isOpen])
 
@@ -80,15 +106,21 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
+      // Leave candidate selection and confirmation to the IME, including its final 229 keydown.
+      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
       switch (e.key) {
         case 'ArrowDown':
+        case 'ArrowUp': {
           e.preventDefault()
-          setSelectedIndex((index) => Math.min(index + 1, results.length - 1))
+          if (results.length > 0) {
+            const step = e.key === 'ArrowDown' ? 1 : -1
+            const next = Math.max(0, Math.min(selectedIndex + step, results.length - 1))
+            setSelectedIndex(next)
+            // Native scrolling is suppressed and focus stays on the search input.
+            resultRefs.current[next]?.scrollIntoView({ block: 'nearest' })
+          }
           break
-        case 'ArrowUp':
-          e.preventDefault()
-          setSelectedIndex((index) => Math.max(index - 1, 0))
-          break
+        }
         case 'Enter':
           e.preventDefault()
           if (results[selectedIndex]) {
@@ -150,24 +182,32 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
               </div>
 
               <div className="max-h-80 overflow-y-auto py-2">
+                {recent?.notice && (
+                  <p role="status" className={cn('px-4 text-center text-sm text-slate-600', results.length ? 'py-2' : 'py-12')}>
+                    {recent.notice}
+                  </p>
+                )}
                 {results.length > 0 ? (
                   <>
                     <div className="px-4 py-1 text-[11px] font-semibold uppercase tracking-[0.15em] text-slate-500 md:px-5">
-                      {query ? '搜索结果' : '最近条目'}
+                      {recent ? '最近条目' : '搜索结果'}
                     </div>
 
                     {results.map((item, index) => {
                       const meta = getItemTypeMeta(item.item_type)
                       const Icon = meta.icon
 
+                      // Scrolling under a stationary pointer can fire mouseenter. Only
+                      // let pointer movement take selection back from the keyboard.
                       return (
                         <button
                           key={item.id}
+                          ref={(node) => { resultRefs.current[index] = node }}
                           onClick={() => {
                             selectItem(item)
                             onClose()
                           }}
-                          onMouseEnter={() => setSelectedIndex(index)}
+                          onMouseMove={() => { if (index !== selectedIndex) setSelectedIndex(index) }}
                           className={cn(
                             'flex w-full items-start gap-3 px-4 py-2.5 text-left transition-colors md:px-5',
                             index === selectedIndex ? 'bg-brand-100/70' : 'hover:bg-slate-100/70'
@@ -193,6 +233,19 @@ export function Spotlight({ isOpen, onClose }: SpotlightProps) {
                       )
                     })}
                   </>
+                ) : recent ? null : isSearching ? (
+                  <p role="status" className="py-12 text-center text-sm text-slate-500">正在搜索…</p>
+                ) : searchStatus === 'failed' ? (
+                  <div className="py-12 text-center text-slate-600">
+                    <p role="alert" className="text-sm font-medium">搜索失败，暂时无法获取结果。</p>
+                    <button
+                      type="button"
+                      onClick={retrySearch}
+                      className="mt-3 rounded-lg border border-sand-200 px-3 py-1.5 text-sm hover:bg-sand-100"
+                    >
+                      重新搜索
+                    </button>
+                  </div>
                 ) : (
                   <div className="py-12 text-center text-slate-500">
                     <p className="text-sm font-medium text-slate-700">没有找到匹配结果</p>

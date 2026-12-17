@@ -158,3 +158,14 @@ async fn existing_rows_are_backfilled_and_reopening_preserves_trigger_updates() 
         .unwrap();
     }
 }
+
+#[tokio::test]
+async fn halfwidth_kana_and_hangul_jamo_match_inside_a_field() {
+    let store = SqliteStore::in_memory().unwrap();
+    let item = Item::new_knowledge("前置ｶﾀｶﾅ例", "Rust ㄱㄴㄷㄹㅁ");
+    ItemRepository::save(&store, &item).await.unwrap();
+    for term in ["ﾀｶ", "ﾀｶﾅ", "ㄴㄷ", "ㄴㄷㄹ", "ﾀｶ Ru"] {
+        assert_hits(&store, term, &[item.id().as_str()]).await;
+    }
+    assert_hits(&store, "ﾀｶ SQL", &[]).await;
+}

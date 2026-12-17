@@ -53,4 +53,6 @@ if refine_cors_preflight_succeeds "$multiple_blocks" "$REFINE_INSTALLED_UI_ORIGI
   fail 'doctor accepted headers from a non-final response block'
 fi
 
+node --test "${SCRIPT_DIR}/dashboard.test.mjs"
+
 printf 'All local UI contract tests passed\n'

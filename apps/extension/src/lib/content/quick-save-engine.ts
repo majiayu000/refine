@@ -120,6 +120,7 @@ export function initQuickSaveEngine(options: QuickSaveEngineOptions): void {
   let pendingImportScheduled = false
   let sidebarObserver: MutationObserver | null = null
   let pendingImportProcessing = false
+  let pendingButton: { requestId: string; button: HTMLButtonElement } | undefined
   const captureGuard = createCaptureGuard({
     currentUrl: () => window.location.href,
     conversationKey: (url) => options.getConversationKeyFromUrl?.(url) ?? null,
@@ -242,7 +243,21 @@ export function initQuickSaveEngine(options: QuickSaveEngineOptions): void {
     }
   }
 
+  // On same-page navigation the original button survives. A resumed request
+  // owns its button until it finishes, even if another link is clicked meanwhile.
+  function takePendingButton(expected?: PendingSidebarImport): HTMLButtonElement | undefined {
+    if (!pendingButton || (expected && pendingButton.requestId !== expected.requestId)) return
+    const { button } = pendingButton
+    pendingButton = undefined
+    return button
+  }
+
+  function releaseBusyButton(button?: HTMLButtonElement): void {
+    if (button?.dataset.state === 'saving') setQuickSaveButtonState(button, 'idle')
+  }
+
   function clearPendingSidebarImport(expected?: PendingSidebarImport): void {
+    releaseBusyButton(takePendingButton(expected))
     try {
       if (expected) {
         const current = readPendingSidebarImport()
@@ -304,7 +319,7 @@ export function initQuickSaveEngine(options: QuickSaveEngineOptions): void {
   function resetQuickSaveButtonStateLater(button: HTMLButtonElement): void {
     window.setTimeout(() => {
       if (!document.contains(button)) return
-      if (button.dataset.state === 'imported') return
+      if (button.dataset.state !== 'error') return
       setQuickSaveButtonState(button, 'idle')
     }, 1_800)
   }
@@ -429,24 +444,34 @@ export function initQuickSaveEngine(options: QuickSaveEngineOptions): void {
       silentFailureMessage = silentResult.message
     }
 
-    const written = writePendingSidebarImport({
+    const pending = {
       url: target.url,
       conversationKey: target.conversationKey,
       title,
       requestedAt: Date.now(),
       requestId: crypto.randomUUID(),
       previousContentFingerprint: contentFingerprint(options.extractConversation()),
-    })
-    if (!written) {
+    }
+    if (!writePendingSidebarImport(pending)) {
       setButtonErrorState(button, messages.pendingWriteFailedToast)
       return
     }
 
-    showToast(messages.navigateFallbackToast(silentFailureMessage))
-    const opened = await options.navigateToTarget(link, target)
-    if (!opened) {
-      setButtonErrorState(button, messages.openFailedToast)
+    releaseBusyButton(takePendingButton())
+    pendingButton = { requestId: pending.requestId, button }
+    try {
+      showToast(messages.navigateFallbackToast(silentFailureMessage))
+      if (await options.navigateToTarget(link, target)) return
+    } catch (error) {
+      if (pendingButton?.requestId !== pending.requestId) return
+      clearPendingSidebarImport(pending)
+      throw error
     }
+
+    // A failed jump asks for a manual retry. Do not auto-save on that visit too.
+    if (pendingButton?.requestId !== pending.requestId) return
+    clearPendingSidebarImport(pending)
+    setButtonErrorState(button, messages.openFailedToast)
   }
 
   function getSidebarConversationLinks(): HTMLAnchorElement[] {
@@ -545,6 +570,7 @@ export function initQuickSaveEngine(options: QuickSaveEngineOptions): void {
 
       if (!options.isCurrentConversation(pending.conversationKey)) return
 
+      const button = takePendingButton(pending)
       try {
         const result = await extractAndEnqueueConversation({
           title: pending.title,
@@ -557,6 +583,7 @@ export function initQuickSaveEngine(options: QuickSaveEngineOptions): void {
       } catch (error) {
         showToast(error instanceof Error ? error.message : messages.saveFailedFallback)
       } finally {
+        releaseBusyButton(button)
         // A second click may have replaced the pending request while we waited.
         clearPendingSidebarImport(pending)
         scheduleResumePendingSidebarImport()

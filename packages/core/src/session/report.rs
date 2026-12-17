@@ -386,12 +386,6 @@ fn truncate_component(text: &str, max_chars: usize) -> String {
     truncated
 }
 
-/// Active experiment card, shown by `mirror motd` and carried through its seven-day window.
-pub const EXPERIMENT_CARD_URL: &str = "insights-v2://experiment/latest";
-
-const CARD_START: &str = "### 本周认知假设";
-const EXPERIMENT_START: &str = "### 本周实验";
-
 /// Place the program's observation evidence in L4, separate from model prose.
 pub fn attach_experiment_review(report: &str, review: &str) -> String {
     let marker = format!("\n{GROWTH_HEADING}\n");
@@ -399,50 +393,6 @@ pub fn attach_experiment_review(report: &str, review: &str) -> String {
         Some((before, after)) => format!("{before}{marker}\n{review}\n\n{}", after.trim_start()),
         None => format!("{report}\n\n{GROWTH_HEADING}\n\n{review}"),
     }
-}
-
-/// The hypothesis + experiment sections of a weekly report.
-pub fn extract_experiment_card(report: &str) -> Option<String> {
-    let lines: Vec<&str> = report.lines().collect();
-    let start = lines.iter().position(|line| line.trim() == CARD_START)?;
-    let next = &lines[start + 1..];
-    let is_section = |line: &&str| {
-        let line = line.trim_start();
-        line.starts_with("## ") || line.starts_with("### ")
-    };
-    let experiment = next.iter().position(is_section)?;
-    if next[experiment].trim() != EXPERIMENT_START {
-        return None;
-    }
-    let end = next[experiment + 1..]
-        .iter()
-        .position(is_section)
-        .map_or(lines.len(), |index| start + 2 + experiment + index);
-    Some(lines[start..end].join("\n").trim().to_string())
-}
-
-/// The value of a `- **label**: value` bullet in an experiment card.
-fn card_field<'a>(card: &'a str, label: &str) -> Option<&'a str> {
-    let marker = format!("**{label}**");
-    card.lines().find_map(|line| {
-        let rest = line.split_once(marker.as_str())?.1;
-        let value = rest.trim_start_matches([':', '：', ' ']).trim();
-        (!value.is_empty()).then_some(value)
-    })
-}
-
-/// The literal phrase the card asks refine to count in raw sessions.
-pub fn experiment_card_signal(card: &str) -> Option<String> {
-    let value = card_field(card, "检测信号")?;
-    let start = value.find('`')? + 1;
-    let len = value[start..].find('`')?;
-    let phrase = value[start..start + len].trim();
-    (!phrase.is_empty()).then(|| phrase.to_string())
-}
-
-/// What to do this week, for a one-line reminder.
-pub fn experiment_card_action(card: &str) -> Option<String> {
-    card_field(card, "做法").map(str::to_string)
 }
 
 pub const INSIGHTS_SYSTEM_PROMPT: &str = "你是认知教练。\
@@ -458,6 +408,7 @@ pub const ROUTE_SYSTEM_PROMPT: &str = "你是技术成长分析师。\
 
 #[cfg(test)]
 mod tests {
+    use super::super::experiment_card::{CARD_START, EXPERIMENT_START};
     use super::*;
 
     #[test]
@@ -652,41 +603,6 @@ mod tests {
         let combined = attach_experiment_review(report, review);
         assert!(combined.contains(&format!("{GROWTH_HEADING}\n\n{review}\n\n### 下一步行动")));
         assert_eq!(combined.matches(GROWTH_HEADING).count(), 1);
-    }
-
-    #[test]
-    fn experiment_card_spans_hypothesis_and_experiment_only() {
-        let report = "# Session Insights Report\n\n## L4 成长处方\n\n### 上期实验复查\n首期\n\n### 本周认知假设\n- **假设**: A\n\n### 本周实验\n- **做法**: B\n\n### 附录\n补充";
-        let card = extract_experiment_card(report).unwrap();
-        assert!(card.starts_with(CARD_START));
-        assert!(card.contains("**做法**: B"));
-        assert!(!card.contains("附录"));
-        assert!(!card.contains("上期实验复查"));
-        assert!(extract_experiment_card("# 旧格式报告\n## 成长处方").is_none());
-    }
-
-    #[test]
-    fn card_fields_feed_counting_and_reminders() {
-        let card = "## 本周认知假设\n- **假设**: A\n\n## 本周实验\n- **做法**: 完成前写一行\n- **观察信号**: 看返工\n- **检测信号**: `已验：`——行首";
-        assert_eq!(experiment_card_signal(card).as_deref(), Some("已验："));
-        assert_eq!(
-            experiment_card_action(card).as_deref(),
-            Some("完成前写一行")
-        );
-        assert_eq!(experiment_card_signal("- **检测信号**: 无反引号"), None);
-        assert_eq!(experiment_card_action("## 本周实验\n"), None);
-    }
-
-    #[test]
-    fn experiment_card_requires_ordered_complete_sections() {
-        for report in [
-            "### 本周认知假设\n假设",
-            "### 本周实验\n做法\n### 本周认知假设\n假设",
-            "### 本周认知假设\n假设\n## 附录\n补充\n### 本周实验\n做法",
-            "正文提到 ### 本周认知假设\n假设\n### 本周实验\n做法",
-        ] {
-            assert!(extract_experiment_card(report).is_none(), "{report}");
-        }
     }
 
     #[test]

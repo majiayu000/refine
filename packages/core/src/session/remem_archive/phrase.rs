@@ -146,6 +146,9 @@ fn count_raw_phrase_with_runner<R: Runner>(
         searchable
     };
     loop {
+        // A short page need not be the final one. Never ask for more rows
+        // than can still contribute to this report.
+        let limit = PAGE_SIZE.min(MAX_ROWS - scanned);
         let args = vec![
             "raw".to_string(),
             "search".to_string(),
@@ -155,7 +158,7 @@ fn count_raw_phrase_with_runner<R: Runner>(
             "--until".to_string(),
             until_epoch.to_string(),
             "--limit".to_string(),
-            PAGE_SIZE.to_string(),
+            limit.to_string(),
             "--offset".to_string(),
             scanned.to_string(),
             "--json".to_string(),
@@ -166,6 +169,16 @@ fn count_raw_phrase_with_runner<R: Runner>(
             "raw search count mismatch: declared {}, received {}",
             page.count,
             page.results.len()
+        );
+        ensure!(
+            page.count <= limit,
+            "raw search returned {} rows for limit {}",
+            page.count,
+            limit
+        );
+        ensure!(
+            !page.has_more || page.count > 0,
+            "raw search returned an empty non-final page"
         );
         for row in &page.results {
             if !row.content.contains(phrase) {
@@ -197,7 +210,7 @@ fn count_raw_phrase_with_runner<R: Runner>(
             }
         }
         scanned += page.results.len();
-        if !page.has_more || page.results.is_empty() {
+        if !page.has_more {
             break;
         }
         if scanned >= MAX_ROWS {
@@ -347,11 +360,52 @@ mod tests {
         assert!(hits.render().contains("跨宿主会话数无法可靠计算"));
     }
 
+    fn page(count: usize, has_more: bool) -> Value {
+        let results = vec![row("s1", "user", "test"); count];
+        json!({"count": count, "has_more": has_more, "results": results})
+    }
+
+    #[test]
+    fn short_first_page_respects_remaining_budget_and_truncation() {
+        for has_more in [false, true] {
+            // 173 + 9 * 200 = 1,973 rows leave room for just 27 more.
+            let mut pages = VecDeque::from([page(173, true)]);
+            pages.extend((0..9).map(|_| page(200, true)));
+            pages.push_back(page(27, has_more));
+            let runner = PagedRunner {
+                pages: RefCell::new(pages),
+                calls: RefCell::new(Vec::new()),
+            };
+            let (since, until) = window();
+            let hits = count_raw_phrase_with_runner(&runner, "test", since, until).unwrap();
+            assert_eq!(hits.rows, MAX_ROWS);
+            assert_eq!(hits.by_role.get("user"), Some(&MAX_ROWS));
+            assert_eq!(hits.truncated, has_more);
+            let calls = runner.calls.borrow();
+            let last = calls.last().unwrap();
+            assert!(last.windows(2).any(|pair| pair == ["--limit", "27"]));
+            assert!(last.windows(2).any(|pair| pair == ["--offset", "1973"]));
+        }
+    }
+
+    #[test]
+    fn rejects_oversized_or_empty_nonfinal_pages() {
+        for response in [page(PAGE_SIZE + 1, false), page(0, true)] {
+            let runner = PagedRunner {
+                pages: RefCell::new(VecDeque::from([response])),
+                calls: RefCell::new(Vec::new()),
+            };
+            let (since, until) = window();
+            assert!(count_raw_phrase_with_runner(&runner, "test", since, until).is_err());
+            assert_eq!(runner.calls.borrow().len(), 1);
+        }
+    }
+
     #[test]
     fn task_context_reopens_the_user_turn_and_keeps_only_observed_replies() {
         use crate::session::MessageProvenance;
         let (since, until) = window();
-        let messages = vec![
+        let messages = [
             SessionMessage {
                 role: MessageRole::User,
                 content: "验收口径：核对全部 12 项。".into(),

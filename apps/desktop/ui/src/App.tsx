@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useReducer, useState } from 'react'
 import { KeyRound, Search, Sparkles } from 'lucide-react'
 import { useStore } from './lib/store'
 import { Spotlight } from './components/Spotlight'
@@ -8,8 +8,12 @@ import { CommitDiscussion } from './components/CommitDiscussion'
 import { getAuthToken, getAuthTokenError, setAuthToken } from './lib/tauri'
 
 export default function App() {
-  const { apiCapabilities, loadItems, isSpotlightOpen, setSpotlightOpen, deleteFeedback, clearDeleteFeedback } = useStore()
-  const [view, setView] = useState<'items' | 'commit'>('items')
+  const {
+    apiCapabilities, loadItems, isSpotlightOpen, setSpotlightOpen,
+    deleteFeedback, clearDeleteFeedback, view, setView,
+  } = useStore()
+  // Keep the discussion through navigation, but not across auth changes.
+  const [discussionKey, resetDiscussion] = useReducer((key: number) => key + 1, 0)
   const [authTokenInput, setAuthTokenInput] = useState('')
   const [hasAuthToken, setHasAuthToken] = useState(() => Boolean(getAuthToken()))
   const [authMessage, setAuthMessage] = useState(() => getAuthTokenError() || '')
@@ -21,7 +25,9 @@ export default function App() {
       return
     }
     try {
+      const changed = token !== getAuthToken()
       setAuthToken(token)
+      if (changed) resetDiscussion()
       setHasAuthToken(true)
       setAuthTokenInput('')
       const loaded = await loadItems()
@@ -34,6 +40,7 @@ export default function App() {
   const clearAuthToken = async () => {
     try {
       setAuthToken('')
+      resetDiscussion()
       setHasAuthToken(false)
       setAuthTokenInput('')
       const loaded = await loadItems()
@@ -47,6 +54,8 @@ export default function App() {
     loadItems()
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Composition keys also bubble here after the Spotlight input ignores them.
+      if (e.isComposing || e.keyCode === 229) return
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault()
         setSpotlightOpen(true)
@@ -137,7 +146,7 @@ export default function App() {
               <p>{deleteFeedback.message}</p>
               <div className="mt-2 flex gap-3">
                 {deleteFeedback.kind === 'warning' && (
-                  <button type="button" onClick={() => void loadItems().then((loaded) => { if (loaded) clearDeleteFeedback() })} className="underline">
+                  <button type="button" onClick={() => void loadItems()} className="underline">
                     刷新列表
                   </button>
                 )}
@@ -166,7 +175,8 @@ export default function App() {
         </aside>
 
         <main className="animate-rise-in min-h-0 rounded-[28px] border border-sand-200/70 bg-white/78 shadow-soft backdrop-blur-xl [animation-delay:90ms]">
-          {view === 'commit' ? <CommitDiscussion /> : <ItemDetail />}
+          <CommitDiscussion key={discussionKey} hidden={view !== 'commit'} />
+          {view === 'items' && <ItemDetail />}
         </main>
       </div>
 

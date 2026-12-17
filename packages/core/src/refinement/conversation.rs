@@ -54,9 +54,6 @@ impl Conversation {
         if let Some(msgs) = Self::parse_qa_format(text) {
             return Ok(msgs);
         }
-        if let Some(msgs) = Self::parse_user_ai(text) {
-            return Ok(msgs);
-        }
 
         // 无法识别格式，整体作为一条消息
         Ok(vec![Message {
@@ -65,12 +62,8 @@ impl Conversation {
         }])
     }
 
-    /// Human: / Assistant: 格式
+    /// Human/User and Assistant/AI are line labels, not text replacements.
     fn parse_human_assistant(text: &str) -> Option<Vec<Message>> {
-        if !text.contains("Human:") && !text.contains("Assistant:") {
-            return None;
-        }
-
         let mut messages = Vec::new();
         let mut current_role: Option<Role> = None;
         let mut current_content = String::new();
@@ -78,7 +71,10 @@ impl Conversation {
         for line in text.lines() {
             let trimmed = line.trim();
 
-            if let Some(rest) = trimmed.strip_prefix("Human:") {
+            if let Some(rest) = trimmed
+                .strip_prefix("Human:")
+                .or_else(|| trimmed.strip_prefix("User:"))
+            {
                 if let Some(role) = current_role.take() {
                     messages.push(Message {
                         role,
@@ -87,7 +83,10 @@ impl Conversation {
                 }
                 current_role = Some(Role::Human);
                 current_content = rest.to_string();
-            } else if let Some(rest) = trimmed.strip_prefix("Assistant:") {
+            } else if let Some(rest) = trimmed
+                .strip_prefix("Assistant:")
+                .or_else(|| trimmed.strip_prefix("AI:"))
+            {
                 if let Some(role) = current_role.take() {
                     messages.push(Message {
                         role,
@@ -165,16 +164,6 @@ impl Conversation {
         } else {
             Some(messages)
         }
-    }
-
-    /// User: / AI: 格式
-    fn parse_user_ai(text: &str) -> Option<Vec<Message>> {
-        if !text.contains("User:") && !text.contains("AI:") {
-            return None;
-        }
-
-        let text = text.replace("User:", "Human:").replace("AI:", "Assistant:");
-        Self::parse_human_assistant(&text)
     }
 
     /// 获取用户问题（第一条 Human 消息）

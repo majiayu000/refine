@@ -102,9 +102,10 @@ if [[ "\${1:-}" == "ingest-sessions" ]]; then
 fi
 FAKE
   : > "$CALLS_FILE"
+  ingest_rc=0
   env HOME="$TEST_ROOT" PATH="/usr/bin:/bin" REFINE_BIN="$FAKE_REFINE" \
     REFINE_RUNTIME_LOCK_ACTIVE=1 \
-    bash "${SCRIPT_DIR}/weekly-insights.sh" >/dev/null 2>&1 || true
+    bash "${SCRIPT_DIR}/weekly-insights.sh" >/dev/null 2>&1 || ingest_rc=$?
 }
 
 run_with_ingest "Error: 摄入不完整: 瞬态失败 5, 本次相关隔离 3"
@@ -128,3 +129,30 @@ if grep -Fq 'insights' "$CALLS_FILE"; then
 fi
 
 printf 'PASS weekly insights tolerates partial ingest but not a failed one\n'
+
+# Unrelated messages must never promote a hard failure or supply stale counts.
+for failure in \
+  "Error: failed to load /tmp/摄入不完整.log" \
+  $'WARN: 摄入不完整: 瞬态失败 9, 本次相关隔离 2\nError: session read failed' \
+  $'Error: 摄入不完整: 瞬态失败 9, 本次相关隔离 2\nError: session read failed'
+do
+  run_with_ingest "$failure"
+  if [[ "$ingest_rc" -eq 0 ]] || grep -Fq 'insights' "$CALLS_FILE"; then
+    printf 'FAIL: weekly insights treated a hard failure as a partial ingest\n' >&2
+    exit 1
+  fi
+done
+
+run_with_ingest $'WARN: 摄入不完整: 瞬态失败 9, 本次相关隔离 2\nError: 摄入不完整（格式变化）'
+grep -Fxq 'insights --period 7 --prescription --ingest-incomplete' "$CALLS_FILE" || {
+  printf 'FAIL: weekly insights reused counts from a previous diagnostic\n' >&2
+  exit 1
+}
+
+run_with_ingest $'Error: 摄入不完整: 瞬态失败 0, 本次相关隔离 2（没有待处理会话）\nWARN: 摄入不完整: 瞬态失败 8, 本次相关隔离 5'
+grep -Fxq 'insights --period 7 --prescription --ingest-failed 0 --ingest-quarantined 2' "$CALLS_FILE" || {
+  printf 'FAIL: weekly insights replaced quarantine counts with a later warning\n' >&2
+  exit 1
+}
+
+printf 'PASS weekly insights reads status and counts from the same terminal error\n'
