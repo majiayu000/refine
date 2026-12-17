@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Opening the database no longer checks the full-text index. The check ran in
+  every process inside the startup write transaction (minutes under I/O
+  pressure, blocking concurrent ingest with `database is locked`) and never
+  compared the index with `items`. `refine check-search-index`, run by the
+  daily refresh, now does that comparison and rebuilds the index on failure.
+
 ### Delivery candidate 0.1.4
 
 - Integrated the canonical #258 repairs and preserved its publication, quota,

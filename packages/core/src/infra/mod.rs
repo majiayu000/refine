@@ -22,6 +22,7 @@ mod llm_usage;
 mod observation_integrity;
 mod paths;
 pub mod quota_state;
+mod search_index_check;
 mod sqlite;
 #[cfg(test)]
 mod startup_tests;
@@ -94,25 +95,9 @@ pub(crate) fn maybe_rebuild_fts_index(conn: &Connection) -> InfraResult<bool> {
             .map_err(|e| InfraError::Database(e.to_string()))?;
         return Ok(rebuilt);
     }
-
-    if conn
-        .execute(
-            "INSERT INTO items_fts(items_fts) VALUES('integrity-check')",
-            [],
-        )
-        .is_ok()
-    {
-        return Ok(false);
-    }
-
-    conn.execute("INSERT INTO items_fts(items_fts) VALUES('rebuild')", [])
-        .map_err(|e| InfraError::Database(e.to_string()))?;
-    conn.execute(
-        "INSERT INTO items_fts(items_fts) VALUES('integrity-check')",
-        [],
-    )
-    .map_err(|e| InfraError::Database(e.to_string()))?;
-    Ok(true)
+    // Checking the index is not part of opening: it held the startup write
+    // lock for the length of a full index scan. See search_index_check.
+    Ok(false)
 }
 
 pub(crate) fn column_exists(conn: &Connection, table: &str, column: &str) -> InfraResult<bool> {
@@ -415,6 +400,7 @@ pub(crate) use llm_retry::{llm_with_retry_policy_ref, LlmRetryBehavior};
 pub use llm_usage::{LlmCompletion, LlmTokenUsage};
 pub use paths::{default_db_path, ensure_db_dir, resolve_db_path, stale_db_candidates};
 pub use quota_state::{is_exhausted as is_quota_exhausted, set_exhausted as set_quota_exhausted};
+pub use search_index_check::{check_search_index, SearchIndexCheck};
 pub use sqlite::SqliteStore;
 
 #[cfg(test)]

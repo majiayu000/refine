@@ -137,6 +137,17 @@ pub async fn run(
         Commands::DeepInquiry => {
             anyhow::bail!("'refine deep-inquiry' has been removed. Use 'mirror score' instead.");
         }
+        Commands::CheckSearchIndex => {
+            // A connection of its own: the check runs outside the store
+            // worker and takes the write lock only for its own statement.
+            match refine_core::infra::check_search_index(db_path)? {
+                refine_core::infra::SearchIndexCheck::Healthy => println!("全文索引检查通过"),
+                refine_core::infra::SearchIndexCheck::Rebuilt => {
+                    println!("全文索引与 items 不一致，已重建并复查通过")
+                }
+            }
+            Ok(())
+        }
         Commands::AuditItemLinks { .. } | Commands::RepairItemLinks { .. } => {
             anyhow::bail!("item-link maintenance commands must run before opening SqliteStore");
         }

@@ -169,7 +169,7 @@ scripts/doctor-local.sh
 
 | Schedule | Task | What It Does |
 |----------|------|-------------|
-| Daily 8:00 AM | `scripts/daily-refresh.sh` | `refine ingest-sessions` → `mirror score` → writes `~/.refine/last-refresh-ok` |
+| Daily 8:00 AM | `scripts/daily-refresh.sh` | `refine ingest-sessions` → `mirror score` → `refine check-search-index` → writes `~/.refine/last-refresh-ok` |
 | Weekly Sunday 09:00 | `scripts/weekly-insights.sh` | `refine insights --prescription` (10-way LLM) |
 
 ### LLM credential loading
