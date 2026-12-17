@@ -29,6 +29,7 @@ acceptance boundaries are recorded in `docs/refine-delivery-20261007.md`.
 
 ### Fixed
 
+- `mirror motd` now caches its own output: a shell start prints the cached text instead of re-rendering the score history (about 2 s of CPU), re-renders at once when a file in `~/.mirror` changes, and refreshes in the background after 30 minutes behind a lock with per-process temp files, so shells opened together no longer race on one cache file.
 - Retry typed HTTP 429 responses and compatible-provider `system_cpu_overloaded` failures instead of treating them as final errors.
 
 ## [0.1.3] - 2026-06-09

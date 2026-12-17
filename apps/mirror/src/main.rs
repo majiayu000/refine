@@ -6,6 +6,7 @@ mod dashboard;
 mod document_save;
 mod lang;
 mod motd;
+mod motd_cache;
 mod profile;
 mod score;
 #[cfg(test)]
@@ -43,6 +44,24 @@ async fn main() -> Result<()> {
     };
     ensure_db_dir(&db_path).map_err(|e| anyhow::anyhow!(e))?;
 
+    // Shell start: show the cached motd before opening the store. A background
+    // refresh takes the cache lock first, so one losing the race opens nothing.
+    let motd_cache = motd_cache::MotdCache::new(&config::mirror_dir(), &cli.lang, &db_path);
+    let _motd_lock = match cli.command {
+        Commands::Motd { refresh: true } => match motd_cache.try_lock()? {
+            Some(lock) => Some(lock),
+            None => return Ok(()),
+        },
+        Commands::Motd { refresh: false }
+            if motd_cache::print_cached(&motd_cache, std::time::SystemTime::now(), || {
+                motd_cache::spawn_refresh(cli.db.as_deref(), &cli.lang)
+            }) =>
+        {
+            return Ok(());
+        }
+        _ => None,
+    };
+
     let store = Arc::new(SqliteStore::open(&db_path).context("Failed to open database")?);
 
     match cli.command {
@@ -61,7 +80,7 @@ async fn main() -> Result<()> {
             )
             .await
         }
-        Commands::Motd => motd::handle_motd(&db_path),
+        Commands::Motd { refresh } => motd::handle_motd(&db_path, &motd_cache, refresh),
         Commands::Dashboard { since, all } => {
             dashboard::handle_dashboard(store, since, all, &db_path).await
         }
