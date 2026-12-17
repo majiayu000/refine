@@ -149,6 +149,8 @@ Metric history is separated by canonical database path, window, scoring method, 
 [ -x "$(command -v mirror)" ] && { mkdir -p ~/.refine && mirror motd 2>> ~/.refine/hooks-error.log; }
 ```
 
+`mirror motd` prints a cached copy (`~/.mirror/motd-*.cache`), so shell start does not wait for a render; no extra caching or backgrounding is needed in `.zshrc`. The cache is re-rendered in the foreground as soon as a file in `~/.mirror` (scores, advice, config, weekly report) changes, and in the background once it is 30 minutes old; shells opened together start one background render.
+
 **StatusLine** (Claude Code bottom bar):
 ```
 本周243 深度🟢 广度🔴 协作🔴 每周开1次新方向探索

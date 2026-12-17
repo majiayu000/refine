@@ -37,12 +37,16 @@ pub struct Document {
 impl Document {
     pub fn new(source: &str, raw_content: &str) -> Self {
         let now = Utc::now();
+        // A URL is also the SQLite upsert key. Independent captures without
+        // a source URL must not collide on the empty string.
+        let id = DocumentId::new();
+        let url = format!("refine://{source}/{id}");
         Self {
-            id: DocumentId::new(),
+            id,
             title: None,
             raw_content: raw_content.to_string(),
             source: source.to_string(),
-            url: String::new(),
+            url,
             source_version: None,
             captured_at: now,
             created_at: now,
@@ -102,6 +106,9 @@ impl Document {
     }
 
     pub fn set_url(&mut self, url: &str) {
+        if url.trim().is_empty() {
+            return;
+        }
         self.url = url.to_string();
         self.updated_at = Utc::now();
     }
