@@ -123,7 +123,10 @@ fn zero_limit_reports_match_counts_without_listing_records() {
     let temp = tempfile::tempdir().unwrap();
     seed(temp.path());
     for (args, expected) in [
-        (&["search", "copyable", "--limit", "0"][..], "找到 2 条结果:"),
+        (
+            &["search", "copyable", "--limit", "0"][..],
+            "找到 2 条结果:",
+        ),
         (&["docs", "--limit", "0"][..], "共 2 篇文档:"),
         (
             &["doc-search", "copyable", "--limit", "0"][..],
