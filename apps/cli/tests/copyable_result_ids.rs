@@ -117,3 +117,19 @@ fn item_detail_reveals_its_own_document_reference() {
     let unlinked = run_cli(home, &["show", IDS[1]]);
     assert!(unlinked.lines().any(|l| l == "来源文档 ID: 未关联"));
 }
+
+#[test]
+fn zero_limit_reports_match_counts_without_listing_records() {
+    let temp = tempfile::tempdir().unwrap();
+    seed(temp.path());
+    for (args, expected) in [
+        (&["search", "copyable", "--limit", "0"][..], "找到 2 条结果:"),
+        (&["docs", "--limit", "0"][..], "共 2 篇文档:"),
+        (
+            &["doc-search", "copyable", "--limit", "0"][..],
+            "找到 2 篇匹配文档:",
+        ),
+    ] {
+        assert_eq!(run_cli(temp.path(), args).trim(), expected);
+    }
+}
