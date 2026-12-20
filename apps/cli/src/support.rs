@@ -24,8 +24,9 @@ pub fn build_llm_client_from_env() -> Result<Arc<dyn LlmClient>> {
 pub fn format_item(item: &Item, verbose: bool) -> String {
     if verbose {
         format!(
-            "ID: {}\n类型: {:?}\n标题: {}\n摘要: {}\n标签: {}\n创建: {}\n---\n{}",
+            "ID: {}\n来源文档 ID: {}\n类型: {:?}\n标题: {}\n摘要: {}\n标签: {}\n创建: {}\n---\n{}",
             item.id().as_str(),
+            item.document_id().map_or("未关联", |id| id.as_str()),
             item.item_type(),
             item.title(),
             item.summary(),

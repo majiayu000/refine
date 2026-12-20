@@ -91,3 +91,29 @@ fn document_list_and_search_ids_round_trip_through_doc_show() {
         }
     }
 }
+
+#[test]
+fn item_detail_reveals_its_own_document_reference() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    seed(home);
+    let conn = rusqlite::Connection::open(home.join("refine.db")).unwrap();
+    conn.execute("UPDATE items SET document_id=?2 WHERE id=?1", IDS)
+        .unwrap();
+    conn.execute("UPDATE items SET document_id=NULL WHERE id=?1", [IDS[1]])
+        .unwrap();
+    drop(conn);
+
+    let detail = run_cli(home, &["show", IDS[0]]);
+    let source = detail
+        .lines()
+        .find_map(|line| line.strip_prefix("来源文档 ID: "))
+        .expect("missing source document ID");
+    assert_eq!(source, IDS[1]);
+    let doc = run_cli(home, &["doc-show", source]);
+    assert!(doc.lines().any(|l| l.strip_prefix("ID: ") == Some(source)));
+    assert!(doc.contains("synthetic document body"));
+
+    let unlinked = run_cli(home, &["show", IDS[1]]);
+    assert!(unlinked.lines().any(|l| l == "来源文档 ID: 未关联"));
+}
