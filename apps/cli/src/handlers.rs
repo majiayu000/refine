@@ -208,7 +208,7 @@ async fn handle_search(query: &str, limit: usize, engine: Arc<SearchEngine>) -> 
         .search(SearchQuery::new(query).with_limit(limit))
         .await?;
 
-    if results.items.is_empty() {
+    if results.total == 0 {
         println!("未找到匹配的知识");
     } else {
         println!("找到 {} 条结果:\n", results.total);
@@ -289,7 +289,7 @@ async fn handle_docs(limit: usize, store: Arc<SqliteStore>) -> Result<()> {
     let total = doc_store.count().await?;
     let docs = doc_store.find_recent(0, limit).await?;
 
-    if docs.is_empty() {
+    if total == 0 {
         println!("暂无文档");
     } else {
         println!("共 {} 篇文档:\n", total);
@@ -355,7 +355,7 @@ async fn handle_doc_search(query: &str, limit: usize, store: Arc<SqliteStore>) -
     let total = doc_store.count_text_hits(query).await?;
     let docs = doc_store.search_text(query, 0, limit).await?;
 
-    if docs.is_empty() {
+    if total == 0 {
         println!("未找到匹配的文档");
     } else {
         println!("找到 {} 篇匹配文档:\n", total);
