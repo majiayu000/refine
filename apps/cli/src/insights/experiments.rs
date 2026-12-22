@@ -8,6 +8,11 @@ use refine_core::session::{
 };
 use std::sync::Arc;
 
+/// A card is saved minutes after its report's cutoff, so next week's scheduled
+/// run always starts slightly before seven full days have passed. Close the
+/// window at that run instead of postponing every review by another week.
+const SCHEDULE_SLACK: Duration = Duration::hours(12);
+
 pub(super) async fn review_experiment(
     doc_store: &dyn DocumentRepository,
     cutoff: DateTime<Utc>,
@@ -22,7 +27,10 @@ pub(super) async fn review_experiment(
     };
     // The card's URL is upserted, so updated_at is its issue time.
     let since = card.updated_at();
-    let due = since + Duration::days(7);
+    let mut due = since + Duration::days(7);
+    if cutoff < due && cutoff >= due - SCHEDULE_SLACK {
+        due = cutoff;
+    }
     let local = |time: DateTime<Utc>| {
         time.with_timezone(&Local)
             .format("%Y-%m-%d %H:%M %Z")

@@ -648,11 +648,18 @@ mod tests {
         store.save(&card).await.unwrap();
         let due = issued + Duration::days(7);
         let (review, replace) =
-            super::experiments::review_experiment(&store, due - Duration::seconds(1), None)
+            super::experiments::review_experiment(&store, due - Duration::hours(13), None)
                 .await
                 .unwrap();
         assert!(!replace);
         assert!(review.unwrap().contains("观察中，原实验继续保留"));
+        // The next weekly run: its cutoff precedes the card's save time of day.
+        let (review, replace) =
+            super::experiments::review_experiment(&store, due - Duration::minutes(5), None)
+                .await
+                .unwrap();
+        assert!(replace);
+        assert!(!review.unwrap().contains("观察中"));
         let (review, replace) = super::experiments::review_experiment(&store, due, None)
             .await
             .unwrap();
