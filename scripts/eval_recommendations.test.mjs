@@ -175,3 +175,45 @@ test('top-3 is unmeasured when the request cutoff is below three', async (t) => 
     assert.ok(report.includes(`Proxy top-3: ${display}`))
   }
 })
+
+test('CLI rejects invalid request timeouts before fetching or replacing the report', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'refine-eval-timeout-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const dataset = join(dir, 'queries.jsonl')
+  const out = join(dir, 'report.md')
+  const stub = join(dir, 'fixture.mjs')
+  await writeFile(dataset, '{"id":"q","query":"synthetic query","relevant_ids":[]}\n')
+  await writeFile(out, 'previous report')
+  await writeFile(stub, "globalThis.fetch = async () => { console.log('unexpected fetch'); return { ok: true, json: async () => ({ success: true, items: [] }) } }")
+  const cli = fileURLToPath(new URL('./eval_recommendations.mjs', import.meta.url))
+  for (const value of [[], ['0'], ['-1'], ['2.5'], ['100ms'], ['NaN'], ['2147483648']]) {
+    const run = spawnSync(process.execPath, ['--import', stub, cli, '--base-url', 'mock://fixture',
+      '--dataset', dataset, '--out', out, '--timeout-ms', ...value], { encoding: 'utf8' })
+    assert.equal(run.status, 1, 'unexpected success for --timeout-ms ' + value)
+    assert.match(run.stderr, /--timeout-ms.*1.*2147483647/)
+    assert.equal(run.stdout, '')
+    assert.equal(await readFile(out, 'utf8'), 'previous report')
+  }
+})
+
+test('CLI passes supported timeout boundaries and the default to the request timer', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'refine-eval-timeout-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const dataset = join(dir, 'queries.jsonl')
+  const out = join(dir, 'report.md')
+  const stub = join(dir, 'fixture.mjs')
+  await writeFile(dataset, '{"id":"q","query":"synthetic query","relevant_ids":[]}\n')
+  // Record the configured delay without waiting for a wall-clock deadline.
+  await writeFile(stub, [
+    'let delay',
+    'globalThis.setTimeout = (_, ms) => { delay = ms; return 0 }',
+    "globalThis.fetch = async () => { if (delay !== Number(process.env.FIXTURE_TIMEOUT)) throw new Error('unexpected delay: ' + delay); return { ok: true, json: async () => ({ success: true, items: [] }) } }",
+  ].join('\n'))
+  const cli = fileURLToPath(new URL('./eval_recommendations.mjs', import.meta.url))
+  for (const [args, expected] of [[[], 1500], [['--timeout-ms', '1'], 1], [['--timeout-ms', '2147483647'], 2147483647]]) {
+    const run = spawnSync(process.execPath, ['--import', stub, cli, '--base-url', 'mock://fixture',
+      '--dataset', dataset, '--out', out, ...args], { encoding: 'utf8', env: { ...process.env, FIXTURE_TIMEOUT: String(expected) } })
+    assert.equal(run.status, 0, run.stderr || run.stdout)
+    assert.equal(JSON.parse(run.stdout.split('\nSaved report:')[0]).successRate, 1)
+  }
+})

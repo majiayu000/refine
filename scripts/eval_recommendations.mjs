@@ -12,6 +12,8 @@ const DEFAULT_LIMIT = 5
 // Mirrors the maximum accepted by the recommendation service.
 const MAX_LIMIT = 20
 const DEFAULT_TIMEOUT_MS = 1_500
+// Node timers coerce delays above the signed 32-bit maximum to 1 ms.
+const MAX_TIMEOUT_MS = 2_147_483_647
 const DEFAULT_OUT = 'docs/eval/recommendation_eval_latest.md'
 
 function parseArgs(argv) {
@@ -56,8 +58,12 @@ function parseArgs(argv) {
       i += 1
       continue
     }
-    if (current === '--timeout-ms' && next) {
-      args.timeoutMs = Number.parseInt(next, 10) || DEFAULT_TIMEOUT_MS
+    if (current === '--timeout-ms') {
+      const timeoutMs = Number(next)
+      if (!/^\d+$/.test(next ?? '') || timeoutMs < 1 || timeoutMs > MAX_TIMEOUT_MS) {
+        throw new Error(`--timeout-ms must be an integer from 1 to ${MAX_TIMEOUT_MS}`)
+      }
+      args.timeoutMs = timeoutMs
       i += 1
       continue
     }
@@ -80,7 +86,7 @@ Options:
   --dataset <path>      JSONL dataset path (default: ${DEFAULT_DATASET})
   --token <token>       Optional bearer token (default: REFINE_API_TOKEN)
   --limit <n>           Recommendation list limit, 1 to ${MAX_LIMIT} (default: ${DEFAULT_LIMIT})
-  --timeout-ms <n>      Per request timeout ms (default: ${DEFAULT_TIMEOUT_MS})
+  --timeout-ms <n>      Per request timeout, 1 to ${MAX_TIMEOUT_MS} ms (default: ${DEFAULT_TIMEOUT_MS})
   --out <path>          Markdown report path, distinct from the dataset (default: ${DEFAULT_OUT})
   -h, --help            Show help
 `)
