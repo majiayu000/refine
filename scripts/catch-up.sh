@@ -65,7 +65,10 @@ marker_epoch() {
   [[ -f "$1" ]] || { echo 0; return; }
   perl -MTime::Local=timegm -ne '
     if (/^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d+)?Z\s*$/) {
-      print timegm($6, $5, $4, $3, $2 - 1, $1); $found = 1; last;
+      # A timestamp can match the shape above but still contain an impossible date.
+      my $epoch = eval { timegm($6, $5, $4, $3, $2 - 1, $1) };
+      next unless defined $epoch;
+      print $epoch; $found = 1; last;
     }
     END { print 0 unless $found }
   ' "$1"
