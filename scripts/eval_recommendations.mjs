@@ -81,9 +81,24 @@ Options:
   --token <token>       Optional bearer token (default: REFINE_API_TOKEN)
   --limit <n>           Recommendation list limit, 1 to ${MAX_LIMIT} (default: ${DEFAULT_LIMIT})
   --timeout-ms <n>      Per request timeout ms (default: ${DEFAULT_TIMEOUT_MS})
-  --out <path>          Markdown report path (default: ${DEFAULT_OUT})
+  --out <path>          Markdown report path, distinct from the dataset (default: ${DEFAULT_OUT})
   -h, --help            Show help
 `)
+}
+
+async function checkReportDestination(datasetPath, outPath) {
+  const input = await fs.stat(datasetPath, { bigint: true })
+  let output
+  try {
+    output = await fs.stat(outPath, { bigint: true })
+  } catch (error) {
+    if (error.code === 'ENOENT') return // A new report is the normal case.
+    throw error
+  }
+  // Follow symlinks and compare file identity so hard links are protected too.
+  if (input.dev === output.dev && input.ino === output.ino) {
+    throw new Error('--out must not refer to the --dataset file')
+  }
 }
 
 async function loadDataset(datasetPath) {
@@ -271,6 +286,7 @@ ${summary.misses.length === 0 ? '- none' : summary.misses.slice(0, 10).map((m) =
 async function main() {
   const args = parseArgs(process.argv.slice(2))
   if (args.help) { printHelp(); return }
+  await checkReportDestination(args.dataset, args.out)
   const { dataset, datasetSha256 } = await loadDataset(args.dataset)
   if (!dataset.length) throw new Error('Dataset is empty')
   const ids = new Set()
