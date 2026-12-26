@@ -854,10 +854,14 @@
       }
     }
 
+    let activeConversationRequest = null
+
     async function loadConversations(reset = true) {
-      if (state.convLoading) return
+      if (!reset && state.convLoading) return
+      activeConversationRequest?.abort()
+      activeConversationRequest = new AbortController()
+      const { signal } = activeConversationRequest
       state.convLoading = true
-      renderConversations()
 
       if (reset) {
         state.convCursor = 0
@@ -866,9 +870,11 @@
         state.convTotal = 0
       }
 
+      renderConversations()
       try {
         const respPath = `/v1/conversations?status=captured&cursor=${state.convCursor}&limit=20`
-        const resp = await requestJson(respPath)
+        const resp = await requestJson(respPath, signal)
+        if (signal.aborted) return
         if (!resp.ok) throw resp
 
         const loaded = resp.data.conversations || []
@@ -876,6 +882,7 @@
         state.convTotal = Number(resp.data.total ?? state.conversations.length)
         state.convNextCursor = resp.data.next_cursor ?? null
       } catch (err) {
+        if (signal.aborted) return
         if (err && err.status === 401) {
           setNotice("鉴权失败：请填写正确 Token 后重试。", true)
         } else {
@@ -883,8 +890,11 @@
           setNotice(msg, true)
         }
       } finally {
-        state.convLoading = false
-        renderConversations()
+        if (!signal.aborted) {
+          activeConversationRequest = null
+          state.convLoading = false
+          renderConversations()
+        }
       }
     }
 
