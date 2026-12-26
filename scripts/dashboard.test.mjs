@@ -24,7 +24,8 @@ function dashboard({ holdConversations = false } = {}) {
     localStorage: { getItem: () => null },
     fetch(path, { signal }) {
       if ((!holdConversations && path.startsWith('/v1/conversations?')) || path.startsWith('/v1/events/summary?')) {
-        return Promise.resolve({ ok: true, json: async () => ({ success: true }) })
+        return Promise.resolve({ ok: true, json: async () => path.startsWith('/v1/conversations?')
+          ? { success: true, conversations: [], total: 0, next_cursor: null } : { success: true } })
       }
       // Allow even an aborted response to finish, as if it had already reached the page.
       return new Promise((resolve, reject) => requests.push({
@@ -158,4 +159,40 @@ test('a queued summary reloads captured conversations even while loading another
   assert.doesNotMatch(ui.convList.innerHTML, /to-summarize|obsolete-page/)
   assert.match(ui.statPill.textContent, /待总结 0\/0/)
   assert.equal(ui.convMoreBtn.style.display, 'none')
+})
+
+test('a failed first captured page stays visibly unavailable after the knowledge search settles', async () => {
+  const { ui, requests } = dashboard({ holdConversations: true })
+  await requests[0].fail()
+  await requests[1].reply(page('knowledge'))
+  assert.match(ui.convList.innerHTML, /待总结会话加载失败/)
+  assert.doesNotMatch(ui.convList.innerHTML, /没有待总结会话/)
+  assert.match(ui.statPill.textContent, /待总结 未知/)
+
+  ui.refreshConvBtn.click()
+  assert.match(ui.convList.innerHTML, /skeleton/)
+  await requests[2].reply({ conversations: [], total: 0, next_cursor: null })
+  assert.match(ui.convList.innerHTML, /没有待总结会话/)
+  assert.doesNotMatch(ui.convList.innerHTML, /加载失败/)
+  assert.match(ui.statPill.textContent, /待总结 0\/0/)
+})
+
+test('a bad captured page keeps prior rows, the last known total and the retry cursor', async () => {
+  const { ui, requests } = dashboard({ holdConversations: true })
+  await requests[0].reply(captured('saved', 1))
+  await requests[1].reply(page('knowledge'))
+  ui.convMoreBtn.click()
+  const failed = requests[2]
+  await failed.reply({ success: true }) // A malformed page is not a confirmed empty page.
+  assert.match(ui.convList.innerHTML, /<h3>saved<\/h3>/)
+  assert.match(ui.convList.innerHTML, /待总结会话加载失败/)
+  assert.match(ui.statPill.textContent, /待总结 1\/2/)
+  assert.equal(ui.convMoreBtn.disabled, false)
+
+  ui.convMoreBtn.click()
+  assert.equal(requests[3]?.path, failed.path)
+  await requests[3].reply({ ...captured('recovered'), total: 2 })
+  assert.match(ui.convList.innerHTML, /saved[\s\S]*recovered/)
+  assert.doesNotMatch(ui.convList.innerHTML, /加载失败/)
+  assert.match(ui.statPill.textContent, /待总结 2\/2/)
 })
