@@ -220,7 +220,7 @@ node scripts/eval_recommendations.mjs \
 可选参数：
 - `--token <token>`：服务端开启鉴权时传入。
 - `--timeout-ms <n>`：单请求超时，默认 `1500`。
-- `--limit <n>`：每次推荐返回条数，默认 `5`。
+- `--limit <n>`：每次推荐返回条数，取 `1` 至 `20` 的整数，默认 `5`。无效值会在请求和写报告之前报错。
 
 ---
 

@@ -9,6 +9,8 @@ import { createHash } from 'node:crypto'
 const DEFAULT_BASE_URL = process.env.REFINE_API_BASE || 'http://127.0.0.1:21567'
 const DEFAULT_DATASET = 'docs/eval/recommendation_queries.jsonl'
 const DEFAULT_LIMIT = 5
+// Mirrors the maximum accepted by the recommendation service.
+const MAX_LIMIT = 20
 const DEFAULT_TIMEOUT_MS = 1_500
 const DEFAULT_OUT = 'docs/eval/recommendation_eval_latest.md'
 
@@ -45,8 +47,12 @@ function parseArgs(argv) {
       i += 1
       continue
     }
-    if (current === '--limit' && next) {
-      args.limit = Number.parseInt(next, 10) || DEFAULT_LIMIT
+    if (current === '--limit') {
+      const limit = Number(next)
+      if (!/^\d+$/.test(next ?? '') || limit < 1 || limit > MAX_LIMIT) {
+        throw new Error(`--limit must be an integer from 1 to ${MAX_LIMIT}`)
+      }
+      args.limit = limit
       i += 1
       continue
     }
@@ -73,7 +79,7 @@ Options:
   --base-url <url>      API base URL (default: ${DEFAULT_BASE_URL})
   --dataset <path>      JSONL dataset path (default: ${DEFAULT_DATASET})
   --token <token>       Optional bearer token (default: REFINE_API_TOKEN)
-  --limit <n>           Recommendation list limit (default: ${DEFAULT_LIMIT})
+  --limit <n>           Recommendation list limit, 1 to ${MAX_LIMIT} (default: ${DEFAULT_LIMIT})
   --timeout-ms <n>      Per request timeout ms (default: ${DEFAULT_TIMEOUT_MS})
   --out <path>          Markdown report path (default: ${DEFAULT_OUT})
   -h, --help            Show help
