@@ -215,6 +215,7 @@ node scripts/eval_recommendations.mjs \
 
 输出：
 - 终端打印 JSON 汇总（成功率、Top1/Top3 命中率、P95/平均延迟）。
+- `--limit` 为 1 或 2 时，结果不足以衡量 Top3。JSON 中 `top3HitRate` 和 `metadataTop3Proxy` 为 `null`，Markdown 报告注明原因；Top1、Recall@K 和 MRR@K 仍按实际请求计算。
 - 生成 `docs/eval/recommendation_eval_latest.md` 报告，便于周度对比。
 
 可选参数：

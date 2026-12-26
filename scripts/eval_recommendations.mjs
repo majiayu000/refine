@@ -158,7 +158,7 @@ export function evaluateHits(sample, returnedItems, limit) {
     return {
       kind: 'metadata_proxy',
       top1: metadataMatches(items[0], sample.expectedType, sample.expectedTags),
-      top3: items.slice(0, 3).some((item) => metadataMatches(item, sample.expectedType, sample.expectedTags)),
+      top3: limit >= 3 ? items.slice(0, 3).some((item) => metadataMatches(item, sample.expectedType, sample.expectedTags)) : null,
     }
   }
   const relevant = new Set(sample.relevantIds)
@@ -176,7 +176,7 @@ export function evaluateHits(sample, returnedItems, limit) {
   return {
     kind: 'positive',
     top1: firstRank === 1,
-    top3: firstRank > 0 && firstRank <= 3,
+    top3: limit >= 3 ? firstRank > 0 && firstRank <= 3 : null,
     recall: matched.size / relevant.size,
     reciprocalRank: firstRank ? 1 / firstRank : 0,
   }
@@ -239,6 +239,7 @@ function formatPct(value) {
 
 async function writeReport(outPath, summary) {
   const show = (value) => value === null ? 'N/A (no labeled samples)' : formatPct(value)
+  const showTop3 = (value) => summary.limit < 3 ? 'N/A (requires --limit >= 3)' : show(value)
   const report = `# Recommendation Evaluation Report
 
 - Generated at: ${new Date().toISOString()}
@@ -255,7 +256,7 @@ async function writeReport(outPath, summary) {
 - Positive queries: ${summary.goldPositiveQueries}
 - Negative queries (explicit relevant_ids=[]): ${summary.goldNegativeQueries}
 - Top-1 hit rate: ${show(summary.top1HitRate)}
-- Top-3 hit rate: ${show(summary.top3HitRate)}
+- Top-3 hit rate: ${showTop3(summary.top3HitRate)}
 - Recall@${summary.limit}: ${show(summary.recallAtK)}
 - MRR@${summary.limit}: ${summary.mrrAtK === null ? 'N/A' : summary.mrrAtK.toFixed(4)}
 - Correct empty result rate on negatives: ${show(summary.negativeEmptyRate)}
@@ -267,7 +268,7 @@ Failed requests count as unsuccessful judgments. Negative-query request failures
 
 - Unlabeled queries with only type/tag expectations: ${summary.metadataProxyQueries}
 - Proxy top-1: ${show(summary.metadataTop1Proxy)}
-- Proxy top-3: ${show(summary.metadataTop3Proxy)}
+- Proxy top-3: ${showTop3(summary.metadataTop3Proxy)}
 
 Type/tag overlap alone does not establish relevance. This section cannot validate retrieval quality; add relevant_ids and explicit negative queries for that purpose.
 
@@ -314,7 +315,8 @@ async function main() {
     if (verdict.kind === 'positive') {
       top1 += Number(verdict.top1); top3 += Number(verdict.top3)
       recall += verdict.recall; reciprocal += verdict.reciprocalRank
-      if (!verdict.top3) misses.push(sample)
+      // Keep observed misses even when the requested cutoff cannot measure top-3.
+      if (verdict.top3 === false || verdict.recall === 0) misses.push(sample)
     } else if (verdict.kind === 'negative') {
       negativesCorrect += Number(verdict.correct)
       negativesFalsePositive += Number(verdict.falsePositive)
@@ -329,10 +331,10 @@ async function main() {
     datasetSha256,
     total: dataset.length, successRate: successes / dataset.length,
     goldPositiveQueries: positiveCount, goldNegativeQueries: negativeCount, metadataProxyQueries: proxyCount,
-    top1HitRate: ratio(top1, positiveCount), top3HitRate: ratio(top3, positiveCount),
+    top1HitRate: ratio(top1, positiveCount), top3HitRate: args.limit >= 3 ? ratio(top3, positiveCount) : null,
     recallAtK: ratio(recall, positiveCount), mrrAtK: ratio(reciprocal, positiveCount),
     negativeEmptyRate: ratio(negativesCorrect, negativeCount), negativeFalsePositiveRate: ratio(negativesFalsePositive, negativeCount),
-    metadataTop1Proxy: ratio(proxyTop1, proxyCount), metadataTop3Proxy: ratio(proxyTop3, proxyCount),
+    metadataTop1Proxy: ratio(proxyTop1, proxyCount), metadataTop3Proxy: args.limit >= 3 ? ratio(proxyTop3, proxyCount) : null,
     latencyP95: percentile(latencies, 95), latencyAvg: latencies.reduce((sum, v) => sum + v, 0) / latencies.length,
     failures, misses,
   }

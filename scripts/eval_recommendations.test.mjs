@@ -141,3 +141,37 @@ test('CLI preserves the query dataset when the report points to the same file', 
     assert.equal(await readFile(dataset, 'utf8'), input)
   }
 })
+
+test('top-3 is unmeasured when the request cutoff is below three', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'refine-eval-top3-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const dataset = join(dir, 'queries.jsonl')
+  const out = join(dir, 'report.md')
+  const stub = join(dir, 'fixture.mjs')
+  await writeFile(dataset, [
+    { id: 'early', query: 'early', relevant_ids: ['first'] },
+    { id: 'late', query: 'late', relevant_ids: ['third'] },
+    { id: 'proxy', query: 'proxy', expected_type: 'knowledge' },
+  ].map((row) => JSON.stringify(row)).join('\n'))
+  await writeFile(stub, `globalThis.fetch = async (url) => {
+    const limit = Number(new URL(url).searchParams.get('limit'))
+    const items = [{ id: 'first' }, { id: 'second' }, { id: 'third', item_type: 'knowledge' }].slice(0, limit)
+    return { ok: true, json: async () => ({ success: true, items }) }
+  }`)
+  const cli = fileURLToPath(new URL('./eval_recommendations.mjs', import.meta.url))
+  for (const limit of [1, 2, 3]) {
+    const stdout = execFileSync(process.execPath, ['--import', stub, cli, '--base-url', 'mock://fixture',
+      '--dataset', dataset, '--out', out, '--limit', String(limit)], { encoding: 'utf8' })
+    const summary = JSON.parse(stdout.split('\nSaved report:')[0])
+    const measured = limit >= 3
+    assert.equal(summary.top1HitRate, 0.5)
+    assert.equal(summary.recallAtK, measured ? 1 : 0.5)
+    assert.equal(summary.top3HitRate, measured ? 1 : null)
+    assert.equal(summary.metadataTop3Proxy, measured ? 1 : null)
+    assert.deepEqual(summary.misses.map((sample) => sample.id), measured ? [] : ['late'])
+    const report = await readFile(out, 'utf8')
+    const display = measured ? '100.00%' : 'N/A (requires --limit >= 3)'
+    assert.ok(report.includes(`Top-3 hit rate: ${display}`))
+    assert.ok(report.includes(`Proxy top-3: ${display}`))
+  }
+})
