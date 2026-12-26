@@ -91,6 +91,20 @@ reset_state 2026-12-14T08:03:00Z "not a time"
 run_at 2026-12-14T12:00:00
 expect_calls "weekly" "malformed weekly marker"
 
+# Date-shaped but impossible marker values must not abort this job or its sibling.
+reset_state 2026-02-29T08:03:00Z 2026-12-06T09:05:00Z
+run_at 2026-12-14T12:00:00
+expect_calls "daily weekly" "invalid daily date does not block either missed job"
+
+reset_state 2026-12-14T08:03:00Z 2026-13-13T09:05:00Z
+run_at 2026-12-14T12:00:00
+expect_calls "weekly" "invalid weekly month is treated as no success"
+
+# A valid leap-day timestamp (including fractional seconds) still settles the slot.
+reset_state 2024-02-29T08:00:00.123Z 2024-02-25T09:00:00Z
+run_at 2024-02-29T12:00:00
+expect_calls "" "valid leap-day marker at the daily slot"
+
 # Another refine job holding the runtime lock: skip without waiting.
 reset_state 2026-12-12T08:03:00Z 2026-12-06T09:05:00Z
 (
