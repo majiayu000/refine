@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Exercise the weekly Cursor wrapper as a subprocess with a synthetic agent."""
+
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+WRAPPER = Path(__file__).resolve().parent / "examples" / "weekly-llm-cursor.py"
+SUCCESS = 'print(\'{"type":"result","subtype":"success","result":"answer"}\', flush=True)'
+
+
+class CursorWrapperTest(unittest.TestCase):
+    def run_agent(self, body, idle="2"):
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = Path(tmp) / "fake-cursor"
+            agent.write_text(f"#!{sys.executable}\nimport os, sys, time\n{body}\n", encoding="utf-8")
+            agent.chmod(0o700)
+            with subprocess.Popen(
+                [sys.executable, str(WRAPPER)],
+                env={
+                    "HOME": tmp,
+                    "REFINE_CURSOR_BIN": str(agent),
+                    "REFINE_CURSOR_IDLE_SECONDS": idle,
+                },
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=True,
+            ) as wrapper:
+                try:
+                    out, err = wrapper.communicate(input="synthetic prompt", timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(wrapper.pid, signal.SIGKILL)
+                    wrapper.communicate()
+                    self.fail("wrapper exceeded the test deadline")
+                return wrapper.returncode, out, err
+
+    def test_success_requires_clean_exit(self):
+        rc, out, err = self.run_agent(SUCCESS + "\nsys.exit(7)")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(out, "")
+        self.assertIn("7", err)
+
+    def test_result_followed_by_stall(self):
+        rc, out, err = self.run_agent(SUCCESS + "\ntime.sleep(30)", idle="1")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(out, "")
+        self.assertIn("idle", err)
+
+    def test_closed_stdout_followed_by_stall(self):
+        rc, out, err = self.run_agent("os.close(1)\ntime.sleep(30)", idle="1")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(out, "")
+        self.assertIn("idle", err)
+
+    def test_post_result_activity_resets_idle_timer(self):
+        body = SUCCESS + "\nfor _ in range(12):\n    time.sleep(0.125)\n    print('{}', flush=True)"
+        rc, out, err = self.run_agent(body, idle="1")
+        self.assertEqual((rc, out, err), (0, "answer\n", ""))
+
+    def test_missing_and_error_results_still_fail(self):
+        for line, marker in [("{}", "without a result"),
+                             ('{"type":"result","subtype":"error","result":"bad"}', "bad")]:
+            with self.subTest(line=line):
+                rc, out, err = self.run_agent(f"print({line!r})")
+                self.assertNotEqual(rc, 0)
+                self.assertEqual(out, "")
+                self.assertIn(marker, err)
+
+
+if __name__ == "__main__":
+    unittest.main()
