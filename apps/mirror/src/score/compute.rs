@@ -27,7 +27,11 @@ const REASON_MARKERS: &[&str] = &[
 ];
 
 fn ratio(numerator: usize, denominator: usize) -> Option<f64> {
-    (denominator > 0).then(|| numerator as f64 / denominator as f64)
+    if denominator > 0 {
+        Some(numerator as f64 / denominator as f64)
+    } else {
+        None
+    }
 }
 
 fn above(actual: Option<f64>, green: f64, yellow: f64) -> Signal {
@@ -91,7 +95,11 @@ pub(super) fn dreyfus_weighted(stats: &GlobalStats) -> Option<f64> {
             let n = stats.cognitive_levels.get(*level).copied().unwrap_or(0);
             (sum + n as f64 * weight, count + n)
         });
-    (count > 0).then(|| sum / count as f64)
+    if count > 0 {
+        Some(sum / count as f64)
+    } else {
+        None
+    }
 }
 
 fn reason_explicitness(cluster: &ClusterResult) -> (Option<f64>, EvidenceCoverage) {

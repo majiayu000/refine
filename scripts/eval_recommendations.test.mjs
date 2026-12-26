@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -62,4 +62,50 @@ test('report hashes the original query bytes even if the dataset changes mid-run
   assert.notEqual(await readFile(dataset, 'utf8'), original)
   assert.equal(JSON.parse(stdout.split('\nSaved report:')[0]).datasetSha256, expected)
   assert.ok((await readFile(out, 'utf8')).includes(`Dataset SHA-256: ${expected}`))
+})
+
+test('CLI rejects unsupported cutoffs without fetching or overwriting a report', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'refine-eval-limit-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const dataset = join(dir, 'queries.jsonl')
+  const out = join(dir, 'report.md')
+  const stub = join(dir, 'fixture.mjs')
+  await writeFile(dataset, '{"id":"q","query":"synthetic query","relevant_ids":[]}\n')
+  await writeFile(out, 'previous report')
+  await writeFile(stub, `globalThis.fetch = async () => {
+    console.log('unexpected fetch')
+    return { ok: true, json: async () => ({ success: true, items: [] }) }
+  }`)
+  const cli = fileURLToPath(new URL('./eval_recommendations.mjs', import.meta.url))
+  for (const value of [[], ['0'], ['-1'], ['21'], ['3.5'], ['5items'], ['abc']]) {
+    const run = spawnSync(process.execPath, ['--import', stub, cli, '--base-url', 'mock://fixture',
+      '--dataset', dataset, '--out', out, '--limit', ...value], { encoding: 'utf8' })
+    assert.equal(run.status, 1, `--limit ${value.join(' ')} must fail`)
+    assert.match(run.stderr, /--limit.*1.*20/)
+    assert.equal(run.stdout, '')
+    assert.equal(await readFile(out, 'utf8'), 'previous report')
+  }
+})
+
+test('CLI measures and reports the supported cutoff used for the request', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'refine-eval-limit-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const dataset = join(dir, 'queries.jsonl')
+  const out = join(dir, 'report.md')
+  const stub = join(dir, 'fixture.mjs')
+  await writeFile(dataset, '{"id":"q","query":"synthetic query","relevant_ids":["hit"]}\n')
+  await writeFile(stub, `globalThis.fetch = async (url) => {
+    const limit = Number(new URL(url).searchParams.get('limit'))
+    const items = Array.from({ length: limit }, (_, i) => ({ id: i === limit - 1 ? 'hit' : 'miss' }))
+    return { ok: true, json: async () => ({ success: true, items }) }
+  }`)
+  const cli = fileURLToPath(new URL('./eval_recommendations.mjs', import.meta.url))
+  for (const [args, limit] of [[[], 5], [['--limit', '1'], 1], [['--limit', '20'], 20]]) {
+    const stdout = execFileSync(process.execPath, ['--import', stub, cli, '--base-url', 'mock://fixture',
+      '--dataset', dataset, '--out', out, ...args], { encoding: 'utf8' })
+    const summary = JSON.parse(stdout.split('\nSaved report:')[0])
+    assert.equal(summary.limit, limit)
+    assert.equal(summary.mrrAtK, 1 / limit)
+    assert.ok((await readFile(out, 'utf8')).includes(`Recall@${limit}: 100.00%`))
+  }
 })

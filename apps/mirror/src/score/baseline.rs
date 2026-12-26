@@ -54,7 +54,11 @@ fn avg_from_scores(scores: &[&ScoreResult], indicator_name: &str) -> Option<f64>
             (sum + value, count + 1)
         });
 
-    (count >= BASELINE_MIN_ENTRIES).then(|| sum / count as f64)
+    if count >= BASELINE_MIN_ENTRIES {
+        Some(sum / count as f64)
+    } else {
+        None
+    }
 }
 
 pub fn compute_personal_baseline(
