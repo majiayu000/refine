@@ -156,3 +156,5 @@ grep -Fxq 'insights --period 7 --prescription --ingest-failed 0 --ingest-quarant
 }
 
 printf 'PASS weekly insights reads status and counts from the same terminal error\n'
+
+python3 "${SCRIPT_DIR}/test-weekly-llm-cursor.py"

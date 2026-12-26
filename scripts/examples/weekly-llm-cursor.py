@@ -20,6 +20,7 @@ import signal
 import subprocess
 import sys
 import threading
+from typing import NoReturn
 
 HOME = os.path.expanduser("~")
 CURSOR_BIN = os.environ.get("REFINE_CURSOR_BIN", os.path.join(HOME, ".local/bin/cr"))
@@ -63,30 +64,48 @@ def main() -> int:
     threading.Thread(target=read_stdout, daemon=True).start()
     threading.Thread(target=read_stderr, daemon=True).start()
 
+    def kill_idle_group() -> NoReturn:
+        print(f"cursor agent idle for {IDLE_SECONDS:.0f}s; killed as hung", file=sys.stderr, flush=True)
+        os.killpg(os.getpgrp(), signal.SIGKILL)
+        raise SystemExit(1)  # Defensive fallback if the signal has not arrived yet.
+
+    result = None
     while True:
         try:
             line = events.get(timeout=IDLE_SECONDS)
         except queue.Empty:
-            print(f"cursor agent idle for {IDLE_SECONDS:.0f}s; killed as hung", file=sys.stderr, flush=True)
-            os.killpg(os.getpgrp(), signal.SIGKILL)
+            kill_idle_group()
         if line is None:
             break
+        if result is not None:
+            continue
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if event.get("type") != "result":
-            continue
-        proc.wait()
-        if event.get("is_error") or event.get("subtype") != "success":
-            print(f"cursor agent error: {event.get('result') or event}", file=sys.stderr)
-            return 1
-        print(event.get("result", ""))
-        return 0
+        if isinstance(event, dict) and event.get("type") == "result":
+            # The result is provisional until the agent exits successfully.
+            # Keep consuming the stream so post-result activity still resets the idle timer.
+            result = event
 
-    rc = proc.wait()
-    sys.stderr.write("".join(stderr_tail) or "cursor agent exited without a result\n")
-    return rc or 1
+    # stdout can close before the agent exits. The idle limit still applies.
+    try:
+        rc = proc.wait(timeout=IDLE_SECONDS)
+    except subprocess.TimeoutExpired:
+        kill_idle_group()
+
+    if result is not None and (result.get("is_error") or result.get("subtype") != "success"):
+        print(f"cursor agent error: {result.get('result') or result}", file=sys.stderr)
+        return 1
+    if rc != 0:
+        sys.stderr.write("".join(stderr_tail))
+        print(f"cursor agent exited with status {rc}", file=sys.stderr)
+        return rc
+    if result is None:
+        sys.stderr.write("".join(stderr_tail) or "cursor agent exited without a result\n")
+        return 1
+    print(result.get("result", ""))
+    return 0
 
 
 if __name__ == "__main__":
