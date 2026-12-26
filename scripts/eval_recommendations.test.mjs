@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { link, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -107,5 +107,37 @@ test('CLI measures and reports the supported cutoff used for the request', async
     assert.equal(summary.limit, limit)
     assert.equal(summary.mrrAtK, 1 / limit)
     assert.ok((await readFile(out, 'utf8')).includes(`Recall@${limit}: 100.00%`))
+  }
+})
+
+test('CLI preserves the query dataset when the report points to the same file', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'refine-eval-output-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const dataset = join(dir, 'queries.jsonl')
+  const alias = join(dir, 'report.md')
+  const stub = join(dir, 'fixture.mjs')
+  const input = '{"id":"synthetic","query":"sample query","relevant_ids":[]}\n'
+  await writeFile(dataset, input)
+  await link(dataset, alias)
+  const outputs = [dataset, alias]
+  const symbolic = join(dir, 'linked-report.md')
+  try {
+    await symlink(dataset, symbolic, 'file')
+    outputs.push(symbolic)
+  } catch (error) {
+    if (process.platform !== 'win32' || error.code !== 'EPERM') throw error
+  }
+  await writeFile(stub, `globalThis.fetch = async () => {
+    console.log('unexpected fetch')
+    return { ok: true, json: async () => ({ success: true, items: [] }) }
+  }`)
+  const cli = fileURLToPath(new URL('./eval_recommendations.mjs', import.meta.url))
+  for (const out of outputs) {
+    const run = spawnSync(process.execPath, ['--import', stub, cli, '--base-url', 'mock://fixture',
+      '--dataset', dataset, '--out', out], { encoding: 'utf8' })
+    assert.equal(run.status, 1)
+    assert.match(run.stderr, /--out must not refer to the --dataset file/)
+    assert.equal(run.stdout, '')
+    assert.equal(await readFile(dataset, 'utf8'), input)
   }
 })
