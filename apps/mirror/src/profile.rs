@@ -63,13 +63,19 @@ fn extract_profile_data(
             let cog_total: usize = p.cognitive_levels.values().sum();
             let high_skill = *p.cognitive_levels.get("expert").unwrap_or(&0)
                 + *p.cognitive_levels.get("proficient").unwrap_or(&0);
-            let high_skill_pct =
-                (cog_total > 0).then(|| high_skill as f64 / cog_total as f64 * 100.0);
+            let high_skill_pct = if cog_total > 0 {
+                Some(high_skill as f64 / cog_total as f64 * 100.0)
+            } else {
+                None
+            };
 
             let collab_total: usize = p.collaboration_modes.values().sum();
             let deleg = *p.collaboration_modes.get("delegation").unwrap_or(&0);
-            let delegation_pct =
-                (collab_total > 0).then(|| deleg as f64 / collab_total as f64 * 100.0);
+            let delegation_pct = if collab_total > 0 {
+                Some(deleg as f64 / collab_total as f64 * 100.0)
+            } else {
+                None
+            };
 
             let pct = if project_session_assignments == 0 {
                 0.0
@@ -124,7 +130,11 @@ fn extract_profile_data(
 
     let dec = cluster.global_stats.total_decisions;
     let bug = cluster.global_stats.total_bugfixes;
-    let ratio = (bug > 0).then(|| dec as f64 / bug as f64);
+    let ratio = if bug > 0 {
+        Some(dec as f64 / bug as f64)
+    } else {
+        None
+    };
 
     ProfileData {
         total_sessions,
