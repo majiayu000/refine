@@ -557,7 +557,8 @@
       convNextCursor: null,
       convLoading: false,
       conversations: [],
-      convTotal: 0,
+      convTotal: null,
+      convError: "",
       funnelLoading: false,
       funnelDays: 7,
       funnelCounts: {
@@ -641,7 +642,8 @@
       }
       const itemsTotal = Number.isFinite(state.itemsTotal) ? state.itemsTotal : state.items.length
       const convTotal = Number.isFinite(state.convTotal) ? state.convTotal : state.conversations.length
-      statPill.textContent = `知识 ${state.items.length}/${itemsTotal} · 待总结 ${state.conversations.length}/${convTotal}`
+      const convCount = state.convTotal === null ? "未知" : `${state.conversations.length}/${convTotal}`
+      statPill.textContent = `知识 ${state.items.length}/${itemsTotal} · 待总结 ${convCount}`
     }
 
     function renderEmpty() {
@@ -706,7 +708,7 @@
     function renderConversations() {
       if (state.convLoading && state.conversations.length === 0) {
         renderConversationLoading()
-      } else if (!state.conversations.length) {
+      } else if (!state.conversations.length && !state.convError) {
         renderConversationEmpty()
       } else {
         convListEl.innerHTML = state.conversations.map(conversation => `
@@ -723,6 +725,14 @@
             </div>
           </article>
         `).join("")
+      }
+
+      if (state.convError) {
+        convListEl.innerHTML += `
+          <article class="item empty" role="alert">
+            <h3>待总结会话加载失败</h3><p>${esc(state.convError)}</p>
+          </article>
+        `
       }
 
       convMoreBtn.style.display = state.convNextCursor == null ? "none" : "inline-block"
@@ -862,12 +872,13 @@
       activeConversationRequest = new AbortController()
       const { signal } = activeConversationRequest
       state.convLoading = true
+      state.convError = ""
 
       if (reset) {
         state.convCursor = 0
         state.convNextCursor = null
         state.conversations = []
-        state.convTotal = 0
+        state.convTotal = null
       }
 
       renderConversations()
@@ -875,20 +886,18 @@
         const respPath = `/v1/conversations?status=captured&cursor=${state.convCursor}&limit=20`
         const resp = await requestJson(respPath, signal)
         if (signal.aborted) return
-        if (!resp.ok) throw resp
+        if (!resp.ok || resp.data?.success === false || !Array.isArray(resp.data?.conversations)) throw resp
 
-        const loaded = resp.data.conversations || []
+        const loaded = resp.data.conversations
         state.conversations = reset ? loaded : state.conversations.concat(loaded)
         state.convTotal = Number(resp.data.total ?? state.conversations.length)
         state.convNextCursor = resp.data.next_cursor ?? null
       } catch (err) {
         if (signal.aborted) return
-        if (err && err.status === 401) {
-          setNotice("鉴权失败：请填写正确 Token 后重试。", true)
-        } else {
-          const msg = err?.data?.message || "加载会话失败，请检查服务是否在线。"
-          setNotice(msg, true)
-        }
+        state.convError = err?.status === 401
+          ? "鉴权失败：请填写正确 Token 后重试。"
+          : err?.data?.message || "请检查服务是否在线，然后重试。"
+        setNotice(state.convError, true)
       } finally {
         if (!signal.aborted) {
           activeConversationRequest = null
