@@ -7,7 +7,7 @@ import { runInNewContext } from 'node:vm'
 const html = readFileSync(new URL('../apps/server/src/dashboard.html', import.meta.url), 'utf8')
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1]
 
-function dashboard() {
+function dashboard({ holdConversations = false } = {}) {
   class Element {
     style = {}
     value = ''
@@ -19,10 +19,11 @@ function dashboard() {
   const requests = []
   runInNewContext(script, {
     AbortController,
+    HTMLElement: Element,
     document: { getElementById: id => ui[id], createElement: () => new Element() },
     localStorage: { getItem: () => null },
     fetch(path, { signal }) {
-      if (path.startsWith('/v1/conversations?') || path.startsWith('/v1/events/summary?')) {
+      if ((!holdConversations && path.startsWith('/v1/conversations?')) || path.startsWith('/v1/events/summary?')) {
         return Promise.resolve({ ok: true, json: async () => ({ success: true }) })
       }
       // Allow even an aborted response to finish, as if it had already reached the page.
@@ -36,7 +37,7 @@ function dashboard() {
       }))
     },
   })
-  return { ui, requests }
+  return { ui, requests, Element }
 }
 
 const page = (title, next = null) => ({
@@ -110,4 +111,51 @@ test('a current page error stays visible and retry appends to the retained list'
   assert.match(ui.list.innerHTML, /first[\s\S]*second/)
   assert.match(ui.notice.textContent, /2\/2/)
   assert.equal(ui.notice.className, 'notice')
+})
+
+const captured = (id, next_cursor = null) => ({
+  conversations: [{ id, title: id, status: 'captured' }], total: next_cursor === null ? 1 : 2, next_cursor,
+})
+
+test('refreshing captured conversations supersedes a pending first load and ignores its late error', async () => {
+  const { ui, requests } = dashboard({ holdConversations: true })
+  const [initial, items] = requests
+  await items.reply(page('knowledge'))
+  ui.refreshConvBtn.click()
+  const refresh = requests[2]
+  assert.equal(refresh?.path, '/v1/conversations?status=captured&cursor=0&limit=20')
+  assert.equal(initial.signal.aborted, true)
+  await refresh.reply(captured('current'))
+  await initial.reply({ message: 'obsolete failure' }, 500)
+  assert.match(ui.convList.innerHTML, /<h3>current<\/h3>/)
+  assert.match(ui.statPill.textContent, /待总结 1\/1/)
+  assert.notEqual(ui.notice.textContent, 'obsolete failure')
+})
+
+test('a queued summary reloads captured conversations even while loading another page', async () => {
+  const { ui, requests, Element } = dashboard({ holdConversations: true })
+  await requests[0].reply(captured('to-summarize', 1))
+  await requests[1].reply(page('knowledge'))
+  ui.convMoreBtn.click()
+  ui.convMoreBtn.click()
+  assert.equal(requests.length, 3)
+  const more = requests[2]
+  assert.equal(more.path, '/v1/conversations?status=captured&cursor=1&limit=20')
+
+  const button = new Element()
+  button.dataset = { action: 'summarize', conversationId: 'to-summarize' }
+  ui.convList.click({ target: button })
+  assert.equal(requests[3].path, '/v1/extraction-jobs')
+  await requests[3].reply({ success: true })
+  const refresh = requests[4]
+  assert.equal(refresh?.path, '/v1/conversations?status=captured&cursor=0&limit=20')
+  assert.equal(more.signal.aborted, true)
+  await more.reply(captured('obsolete-page', 2))
+  assert.match(ui.convList.innerHTML, /skeleton/)
+  await refresh.reply({ conversations: [], total: 0, next_cursor: null })
+  await requests[5].reply(page('knowledge'))
+  assert.match(ui.convList.innerHTML, /没有待总结会话/)
+  assert.doesNotMatch(ui.convList.innerHTML, /to-summarize|obsolete-page/)
+  assert.match(ui.statPill.textContent, /待总结 0\/0/)
+  assert.equal(ui.convMoreBtn.style.display, 'none')
 })
