@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the weekly Cursor wrapper as a subprocess with a synthetic agent."""
 
+import json
 import os
 from pathlib import Path
 import signal
@@ -63,6 +64,23 @@ class CursorWrapperTest(unittest.TestCase):
         body = SUCCESS + "\nfor _ in range(12):\n    time.sleep(0.125)\n    print('{}', flush=True)"
         rc, out, err = self.run_agent(body, idle="1")
         self.assertEqual((rc, out, err), (0, "answer\n", ""))
+
+    def test_success_requires_nonblank_text(self):
+        for payload in [{}, {"result": None}, {"result": False}, {"result": 42},
+                        {"result": {"text": "answer"}}, {"result": ["answer"]},
+                        {"result": ""}, {"result": " \t\n"}]:
+            with self.subTest(payload=payload):
+                event = json.dumps({"type": "result", "subtype": "success", **payload})
+                rc, out, err = self.run_agent(f"print({event!r})")
+                self.assertNotEqual(rc, 0)
+                self.assertEqual(out, "")
+                self.assertIn("text answer", err)
+
+    def test_valid_multiline_answer_is_preserved(self):
+        answer = "  first line\n第二行  "
+        event = json.dumps({"type": "result", "subtype": "success", "result": answer})
+        rc, out, err = self.run_agent(f"print({event!r})")
+        self.assertEqual((rc, out, err), (0, answer + "\n", ""))
 
     def test_missing_and_error_results_still_fail(self):
         for line, marker in [("{}", "without a result"),
