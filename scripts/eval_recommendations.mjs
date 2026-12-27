@@ -120,6 +120,18 @@ async function loadDataset(datasetPath) {
       if ('relevant_ids' in parsed && (!Array.isArray(parsed.relevant_ids) || parsed.relevant_ids.some((id) => typeof id !== 'string' || !id.trim()))) {
         throw new Error('relevant_ids must be an array of non-empty item IDs')
       }
+      // A legacy proxy scores type first, then optional tags. Missing type can
+      // never match; silently discarding malformed tags would instead turn a
+      // constrained match into a much easier type-only match.
+      if (!('relevant_ids' in parsed)) {
+        if (typeof parsed.expected_type !== 'string' || !parsed.expected_type.trim()) {
+          throw new Error('metadata proxy requires a non-empty expected_type')
+        }
+        if ('expected_tags' in parsed && (!Array.isArray(parsed.expected_tags) ||
+            parsed.expected_tags.some((tag) => typeof tag !== 'string' || !tag.trim()))) {
+          throw new Error('expected_tags must be an array of non-empty strings')
+        }
+      }
       return {
         id: String(parsed.id || `line-${index + 1}`),
         query: String(parsed.query || ''),
