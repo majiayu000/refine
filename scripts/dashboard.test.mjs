@@ -196,3 +196,52 @@ test('a bad captured page keeps prior rows, the last known total and the retry c
   assert.doesNotMatch(ui.convList.innerHTML, /加载失败/)
   assert.match(ui.statPill.textContent, /待总结 2\/2/)
 })
+
+test('a first-page failure is not an empty knowledge library, even after the other panel settles', async () => {
+  const { ui, requests } = dashboard({ holdConversations: true })
+  await requests[1].fail()
+  await requests[0].reply(captured('captured'))
+  assert.match(ui.list.innerHTML, /知识加载失败/)
+  assert.doesNotMatch(ui.list.innerHTML, /还没有知识条目/)
+  assert.match(ui.statPill.textContent, /知识 未知 · 待总结 1\/1/)
+
+  ui.refreshBtn.click()
+  await requests[2].reply({ success: true, items: [], total: 0, next_cursor: null })
+  assert.match(ui.list.innerHTML, /还没有知识条目/)
+  assert.doesNotMatch(ui.list.innerHTML, /知识加载失败/)
+  assert.match(ui.statPill.textContent, /知识 0\/0/)
+})
+
+test('a rejected search stays distinct from a successful search with zero matches', async () => {
+  const { ui, requests } = dashboard()
+  await requests[0].reply(page('old'))
+  ui.searchInput.value = 'new'
+  ui.searchBtn.click()
+  await requests[1].reply({ success: false, items: [], message: 'search failed' })
+  assert.match(ui.list.innerHTML, /search failed/)
+  assert.doesNotMatch(ui.list.innerHTML, /暂无搜索结果|<h3>old<\/h3>/)
+  assert.match(ui.statPill.textContent, /知识 未知/)
+
+  ui.searchBtn.click()
+  await requests[2].reply({ success: true, items: [] })
+  assert.match(ui.list.innerHTML, /暂无搜索结果/)
+  assert.doesNotMatch(ui.list.innerHTML, /search failed/)
+  assert.match(ui.statPill.textContent, /知识 0\/0/)
+})
+
+test('a malformed knowledge page preserves the rows, total and next cursor for retry', async () => {
+  const { ui, requests } = dashboard()
+  await requests[0].reply(page('first', 1))
+  ui.moreBtn.click()
+  await requests[1].reply({ success: true })
+  assert.match(ui.list.innerHTML, /<h3>first<\/h3>/)
+  assert.match(ui.list.innerHTML, /知识加载失败/)
+  assert.match(ui.statPill.textContent, /知识 1\/2/)
+  assert.equal(ui.moreBtn.style.display, 'inline-block')
+  ui.moreBtn.click()
+  assert.equal(requests[2].path, requests[1].path)
+  await requests[2].reply({ ...page('second'), total: 2 })
+  assert.match(ui.list.innerHTML, /first[\s\S]*second/)
+  assert.doesNotMatch(ui.list.innerHTML, /知识加载失败/)
+  assert.match(ui.statPill.textContent, /知识 2\/2/)
+})
