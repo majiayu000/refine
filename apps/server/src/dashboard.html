@@ -552,7 +552,8 @@
       query: "",
       loading: false,
       items: [],
-      itemsTotal: 0,
+      itemsTotal: null,
+      itemError: "",
       convCursor: 0,
       convNextCursor: null,
       convLoading: false,
@@ -642,8 +643,9 @@
       }
       const itemsTotal = Number.isFinite(state.itemsTotal) ? state.itemsTotal : state.items.length
       const convTotal = Number.isFinite(state.convTotal) ? state.convTotal : state.conversations.length
+      const itemCount = state.itemsTotal === null ? "未知" : `${state.items.length}/${itemsTotal}`
       const convCount = state.convTotal === null ? "未知" : `${state.conversations.length}/${convTotal}`
-      statPill.textContent = `知识 ${state.items.length}/${itemsTotal} · 待总结 ${convCount}`
+      statPill.textContent = `知识 ${itemCount} · 待总结 ${convCount}`
     }
 
     function renderEmpty() {
@@ -664,7 +666,7 @@
     function renderItems() {
       if (state.loading && state.items.length === 0) {
         renderLoading()
-      } else if (!state.items.length) {
+      } else if (!state.items.length && !state.itemError) {
         renderEmpty()
       } else {
         listEl.innerHTML = state.items.map(item => `
@@ -684,6 +686,14 @@
             </div>
           </article>
         `).join("")
+      }
+
+      if (state.itemError) {
+        listEl.innerHTML += `
+          <article class="item empty" role="alert">
+            <h3>知识加载失败</h3><p>${esc(state.itemError)}</p>
+          </article>
+        `
       }
 
       moreBtn.style.display = state.nextCursor == null || state.query ? "none" : "inline-block"
@@ -826,12 +836,13 @@
       activeItemRequest = new AbortController()
       const { signal } = activeItemRequest
       state.loading = true
+      state.itemError = ""
 
       if (reset) {
         state.cursor = 0
         state.nextCursor = null
         state.items = []
-        state.itemsTotal = 0
+        state.itemsTotal = null
       }
 
       renderItems()
@@ -841,20 +852,18 @@
           : `/v1/items?cursor=${state.cursor}&limit=30`
         const resp = await requestJson(path, signal)
         if (signal.aborted) return
-        if (!resp.ok) throw resp
-        const loaded = resp.data.items || []
+        if (!resp.ok || resp.data?.success === false || !Array.isArray(resp.data?.items)) throw resp
+        const loaded = resp.data.items
         state.items = reset ? loaded : state.items.concat(loaded)
         state.itemsTotal = state.query ? loaded.length : Number(resp.data.total ?? state.items.length)
         state.nextCursor = state.query ? null : resp.data.next_cursor ?? null
         setNotice(`已加载 ${state.items.length}/${state.itemsTotal} 条知识`)
       } catch (err) {
         if (signal.aborted) return
-        if (err && err.status === 401) {
-          setNotice("鉴权失败：请填写正确 Token 后重试。", true)
-        } else {
-          const msg = err?.data?.message || "加载知识失败，请检查服务是否在线。"
-          setNotice(msg, true)
-        }
+        state.itemError = err?.status === 401
+          ? "鉴权失败：请填写正确 Token 后重试。"
+          : err?.data?.message || "加载知识失败，请检查服务是否在线。"
+        setNotice(state.itemError, true)
       } finally {
         if (!signal.aborted) {
           activeItemRequest = null
@@ -941,7 +950,7 @@
 
         setNotice("删除成功")
         state.items = state.items.filter(item => item.id !== itemId)
-        state.itemsTotal = Math.max(0, Number(state.itemsTotal || 0) - 1)
+        if (state.itemsTotal !== null) state.itemsTotal = Math.max(0, state.itemsTotal - 1)
         renderItems()
 
         await loadItems(true)
