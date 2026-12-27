@@ -7,7 +7,15 @@ import { runInNewContext } from 'node:vm'
 const html = readFileSync(new URL('../apps/server/src/dashboard.html', import.meta.url), 'utf8')
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1]
 
-function dashboard({ holdConversations = false } = {}) {
+const zeroCounts = {
+  conversation_extracted: 0,
+  conversation_synced: 0,
+  recommendation_exposed: 0,
+  recommendation_clicked: 0,
+  knowledge_reused: 0,
+}
+
+function dashboard({ holdConversations = false, holdFunnel = false } = {}) {
   class Element {
     style = {}
     value = ''
@@ -23,9 +31,9 @@ function dashboard({ holdConversations = false } = {}) {
     document: { getElementById: id => ui[id], createElement: () => new Element() },
     localStorage: { getItem: () => null },
     fetch(path, { signal }) {
-      if ((!holdConversations && path.startsWith('/v1/conversations?')) || path.startsWith('/v1/events/summary?')) {
+      if ((!holdConversations && path.startsWith('/v1/conversations?')) || (!holdFunnel && path.startsWith('/v1/events/summary?'))) {
         return Promise.resolve({ ok: true, json: async () => path.startsWith('/v1/conversations?')
-          ? { success: true, conversations: [], total: 0, next_cursor: null } : { success: true } })
+          ? { success: true, conversations: [], total: 0, next_cursor: null } : { success: true, counts: zeroCounts } })
       }
       // Allow even an aborted response to finish, as if it had already reached the page.
       return new Promise((resolve, reject) => requests.push({
@@ -244,4 +252,44 @@ test('a malformed knowledge page preserves the rows, total and next cursor for r
   assert.match(ui.list.innerHTML, /first[\s\S]*second/)
   assert.doesNotMatch(ui.list.innerHTML, /知识加载失败/)
   assert.match(ui.statPill.textContent, /知识 2\/2/)
+})
+
+test('an unavailable funnel stays unknown after other panels finish, until a verified retry', async () => {
+  const { ui, requests } = dashboard({ holdFunnel: true })
+  const [initial, items] = requests
+  assert.equal(initial.path, '/v1/events/summary?days=7')
+  await initial.reply({}, 401)
+  await items.reply(page('knowledge'))
+  assert.match(ui.funnelPanel.innerHTML, /role="alert"/)
+  assert.match(ui.funnelPanel.innerHTML, /鉴权失败/)
+  assert.doesNotMatch(ui.funnelPanel.innerHTML, /funnel-value|0%/)
+
+  ui.refreshFunnelBtn.click()
+  assert.match(ui.funnelPanel.innerHTML, /skeleton/)
+  await requests[2].reply({ success: true, counts: zeroCounts })
+  assert.equal((ui.funnelPanel.innerHTML.match(/class="funnel-value">0</g) || []).length, 5)
+  assert.doesNotMatch(ui.funnelPanel.innerHTML, /role="alert"/)
+})
+
+test('failed refresh hides obsolete funnel counts and partial or invalid summaries are not zeros', async () => {
+  const { ui, requests } = dashboard({ holdFunnel: true })
+  await requests[0].reply({ success: true, counts: { ...zeroCounts, conversation_extracted: 12 } })
+  await requests[1].reply(page('knowledge'))
+  assert.match(ui.funnelPanel.innerHTML, /class="funnel-value">12</)
+  ui.refreshFunnelBtn.click()
+  await requests.at(-1).fail()
+  assert.match(ui.funnelPanel.innerHTML, /role="alert"/)
+  assert.doesNotMatch(ui.funnelPanel.innerHTML, /funnel-value/)
+
+  for (const counts of [undefined, {}, { ...zeroCounts, knowledge_reused: -1 },
+    { ...zeroCounts, knowledge_reused: '2' }, { ...zeroCounts, knowledge_reused: 1.5 }]) {
+    ui.refreshFunnelBtn.click()
+    await requests.at(-1).reply({ success: true, counts })
+    assert.match(ui.funnelPanel.innerHTML, /role="alert"/)
+    assert.doesNotMatch(ui.funnelPanel.innerHTML, /funnel-value/)
+  }
+  ui.refreshFunnelBtn.click()
+  await requests.at(-1).reply({ success: true, counts: { ...zeroCounts, recommendation_clicked: 3 } })
+  assert.match(ui.funnelPanel.innerHTML, /class="funnel-value">3</)
+  assert.doesNotMatch(ui.funnelPanel.innerHTML, /role="alert"|class="funnel-value">12</)
 })

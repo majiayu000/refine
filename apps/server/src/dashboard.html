@@ -546,6 +546,11 @@
   </main>
 
   <script>
+    const funnelEvents = [
+      "conversation_extracted", "conversation_synced", "recommendation_exposed",
+      "recommendation_clicked", "knowledge_reused"
+    ]
+
     const state = {
       cursor: 0,
       nextCursor: null,
@@ -562,13 +567,8 @@
       convError: "",
       funnelLoading: false,
       funnelDays: 7,
-      funnelCounts: {
-        conversation_extracted: 0,
-        conversation_synced: 0,
-        recommendation_exposed: 0,
-        recommendation_clicked: 0,
-        knowledge_reused: 0
-      },
+      funnelCounts: null,
+      funnelError: "",
       token: localStorage.getItem("refine_api_token") || ""
     }
 
@@ -756,11 +756,19 @@
         return
       }
 
-      const extracted = Number(state.funnelCounts.conversation_extracted || 0)
-      const synced = Number(state.funnelCounts.conversation_synced || 0)
-      const exposed = Number(state.funnelCounts.recommendation_exposed || 0)
-      const clicked = Number(state.funnelCounts.recommendation_clicked || 0)
-      const reused = Number(state.funnelCounts.knowledge_reused || 0)
+      if (!state.funnelCounts) {
+        funnelPanelEl.innerHTML = `
+          <article class="item empty" role="alert">
+            <h3>漏斗加载失败</h3><p>${esc(state.funnelError)}</p>
+          </article>
+        `
+        return
+      }
+      const {
+        conversation_extracted: extracted, conversation_synced: synced,
+        recommendation_exposed: exposed, recommendation_clicked: clicked,
+        knowledge_reused: reused
+      } = state.funnelCounts
 
       funnelPanelEl.innerHTML = `
         <div class="funnel-grid">
@@ -971,23 +979,18 @@
 
       try {
         const resp = await requestJson(`/v1/events/summary?days=${state.funnelDays}`)
-        if (!resp.ok || !resp.data?.success) throw resp
-
-        const counts = resp.data.counts || {}
-        state.funnelCounts = {
-          conversation_extracted: Number(counts.conversation_extracted || 0),
-          conversation_synced: Number(counts.conversation_synced || 0),
-          recommendation_exposed: Number(counts.recommendation_exposed || 0),
-          recommendation_clicked: Number(counts.recommendation_clicked || 0),
-          knowledge_reused: Number(counts.knowledge_reused || 0)
+        if (!resp.ok || resp.data?.success !== true) throw resp
+        const counts = resp.data.counts
+        if (!funnelEvents.every(name => Number.isSafeInteger(counts?.[name]) && counts[name] >= 0)) {
+          throw new Error("Invalid funnel counts")
         }
+        state.funnelCounts = counts
+        state.funnelError = ""
       } catch (err) {
-        if (err && err.status === 401) {
-          setNotice("鉴权失败：请填写正确 Token 后重试。", true)
-        } else {
-          const msg = err?.data?.message || "加载漏斗失败，请检查服务是否在线。"
-          setNotice(msg, true)
-        }
+        state.funnelCounts = null
+        state.funnelError = err?.status === 401
+          ? "鉴权失败：请填写正确 Token 后重试。"
+          : err?.data?.message || "无法读取漏斗数据，请刷新重试。"
       } finally {
         state.funnelLoading = false
         renderFunnel()
