@@ -217,3 +217,57 @@ test('CLI passes supported timeout boundaries and the default to the request tim
     assert.equal(JSON.parse(run.stdout.split('\nSaved report:')[0]).successRate, 1)
   }
 })
+
+test('CLI rejects unscorable or malformed proxy labels before querying or replacing a report', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'refine-eval-proxy-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const dataset = join(dir, 'queries.jsonl')
+  const out = join(dir, 'report.md')
+  const stub = join(dir, 'fixture.mjs')
+  const cli = fileURLToPath(new URL('./eval_recommendations.mjs', import.meta.url))
+  await writeFile(out, 'previous report')
+  await writeFile(stub, `globalThis.fetch = async () => {
+    console.log('unexpected fetch')
+    return { ok: true, json: async () => ({ success: true, items: [{ id: 'wrong', item_type: 'knowledge', tags: ['unrelated'] }] }) }
+  }`)
+  for (const [labels, diagnostic] of [
+    [{}, /expected_type/], [{ relevant_id: ['misspelled'] }, /expected_type/],
+    [{ expected_tags: ['database'] }, /expected_type/], [{ expected_type: '  ' }, /expected_type/],
+    [{ expected_type: 7 }, /expected_type/],
+    ...['database', null, [7], ['  ']].map((expected_tags) => [{ expected_type: 'knowledge', expected_tags }, /expected_tags/]),
+  ]) {
+    const rows = [{ id: 'valid', query: 'first query', relevant_ids: [] }, { id: 'invalid', query: 'second query', ...labels }]
+    await writeFile(dataset, rows.map(row => JSON.stringify(row)).join('\n'))
+    const run = spawnSync(process.execPath, ['--import', stub, cli, '--base-url', 'mock://fixture',
+      '--dataset', dataset, '--out', out], { encoding: 'utf8' })
+    assert.equal(run.status, 1, JSON.stringify(labels))
+    assert.match(run.stderr, diagnostic)
+    assert.equal(run.stdout, '')
+    assert.equal(await readFile(out, 'utf8'), 'previous report')
+  }
+})
+
+test('CLI keeps valid type-only, tagged and exact-ID labels in separate denominators', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'refine-eval-proxy-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const dataset = join(dir, 'queries.jsonl')
+  const out = join(dir, 'report.md')
+  const stub = join(dir, 'fixture.mjs')
+  const cli = fileURLToPath(new URL('./eval_recommendations.mjs', import.meta.url))
+  const labels = [{ expected_type: 'knowledge' }, { expected_type: 'knowledge', expected_tags: [] },
+    { expected_type: 'knowledge', expected_tags: ['DATABASE'] }, { expected_type: 'knowledge', expected_tags: ['unrelated'] },
+    { relevant_ids: ['hit'] }, { relevant_ids: [] }]
+  await writeFile(dataset, labels.map((row, i) => JSON.stringify({ query: 'query ' + i, ...row })).join('\n'))
+  await writeFile(stub, `globalThis.fetch = async () => ({ ok: true, json: async () => ({
+    success: true, items: [{ id: 'hit', item_type: 'knowledge', tags: ['database'] }]
+  }) })`)
+  const stdout = execFileSync(process.execPath, ['--import', stub, cli, '--base-url', 'mock://fixture',
+    '--dataset', dataset, '--out', out], { encoding: 'utf8' })
+  const summary = JSON.parse(stdout.split('\nSaved report:')[0])
+  assert.equal(summary.metadataProxyQueries, 4)
+  assert.equal(summary.metadataTop1Proxy, 0.75)
+  assert.equal(summary.goldPositiveQueries, 1)
+  assert.equal(summary.top1HitRate, 1)
+  assert.equal(summary.goldNegativeQueries, 1)
+  assert.equal(summary.negativeFalsePositiveRate, 1)
+})
