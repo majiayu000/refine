@@ -104,7 +104,11 @@ def main() -> int:
     if result is None:
         sys.stderr.write("".join(stderr_tail) or "cursor agent exited without a result\n")
         return 1
-    print(result.get("result", ""))
+    answer = result.get("result")
+    if not isinstance(answer, str) or not answer.strip():
+        print("cursor agent returned no non-empty text answer", file=sys.stderr)
+        return 1
+    print(answer)
     return 0
 
 
