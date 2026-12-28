@@ -19,6 +19,7 @@ pub async fn get_items(
             "knowledge" => ItemType::Knowledge,
             "skill" => ItemType::Skill,
             "snippet" => ItemType::Snippet,
+            "observation" => ItemType::Observation,
             _ => return Err("无效的类型".to_string()),
         }),
         None => None,
