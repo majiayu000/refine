@@ -34,17 +34,21 @@ function parseArgs(argv) {
       args.help = true
       continue
     }
-    if (current === '--base-url' && next) {
+    if (['--base-url', '--dataset', '--token', '--out'].includes(current) &&
+        (!next || next === '-h' || next.startsWith('--'))) {
+      throw new Error(`${current} requires a value`)
+    }
+    if (current === '--base-url') {
       args.baseUrl = next
       i += 1
       continue
     }
-    if (current === '--dataset' && next) {
+    if (current === '--dataset') {
       args.dataset = next
       i += 1
       continue
     }
-    if (current === '--token' && next) {
+    if (current === '--token') {
       args.token = next
       i += 1
       continue
@@ -67,10 +71,12 @@ function parseArgs(argv) {
       i += 1
       continue
     }
-    if (current === '--out' && next) {
+    if (current === '--out') {
       args.out = next
       i += 1
+      continue
     }
+    throw new Error('Unexpected argument; use --help for supported options')
   }
 
   return args

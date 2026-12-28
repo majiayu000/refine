@@ -271,3 +271,28 @@ test('CLI keeps valid type-only, tagged and exact-ID labels in separate denomina
   assert.equal(summary.goldNegativeQueries, 1)
   assert.equal(summary.negativeFalsePositiveRate, 1)
 })
+
+test('CLI rejects unknown arguments and missing option values before touching a report', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'refine-eval-args-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const cli = fileURLToPath(new URL('./eval_recommendations.mjs', import.meta.url))
+  const dataset = join(dir, 'queries.jsonl')
+  const out = join(dir, 'report.md')
+  const stub = join(dir, 'fixture.mjs')
+  await writeFile(dataset, '{"query":"synthetic","relevant_ids":[]}\n')
+  await writeFile(out, 'previous report')
+  await writeFile(stub, "globalThis.fetch = async () => { console.log('unexpected fetch'); throw new Error('unexpected fetch') }")
+  const invalid = [
+    [['--lmit', '3'], /Unexpected argument/], [['extra'], /Unexpected argument/],
+    ...['--base-url', '--dataset', '--token', '--out'].flatMap(flag =>
+      [[], [''], ['--help'], ['-h']].map(tail => [[flag, ...tail], new RegExp(flag + ' requires a value')])),
+  ]
+  for (const [args, diagnostic] of invalid) {
+    const run = spawnSync(process.execPath, ['--import', stub, cli, '--dataset', dataset, '--out', out, ...args],
+      { cwd: dir, encoding: 'utf8' })
+    assert.equal(run.status, 1, JSON.stringify(args))
+    assert.match(run.stderr, diagnostic)
+    assert.equal(run.stdout, '')
+    assert.equal(await readFile(out, 'utf8'), 'previous report')
+  }
+})
