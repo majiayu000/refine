@@ -78,6 +78,6 @@ refine_cors_preflight_succeeds() {
     token="${token%"${token##*[![:space:]]}"}"
     [[ "$(printf '%s' "$token" | tr '[:lower:]' '[:upper:]')" == "$expected_method" ]] \
       && return 0
-  done < <(printf '%s' "$allowed_methods" | tr ',' '\n')
+  done < <(printf '%s\n' "$allowed_methods" | tr ',' '\n')
   return 1
 }

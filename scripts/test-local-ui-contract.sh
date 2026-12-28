@@ -34,6 +34,18 @@ trusted_headers=$'HTTP/1.1 200 OK\r\naccess-control-allow-origin:http://127.0.0.
 refine_cors_preflight_succeeds "$trusted_headers" "$REFINE_INSTALLED_UI_ORIGIN" GET \
   || fail 'doctor rejected the configured CORS origin'
 
+for methods in 'GET' 'POST, GET' 'POST, OPTIONS, GET'; do
+  headers=$'HTTP/1.1 200 OK\r\naccess-control-allow-origin: http://127.0.0.1:8987\r\n'
+  headers+="access-control-allow-methods: ${methods}"$'\r\n\r\n'
+  refine_cors_preflight_succeeds "$headers" "$REFINE_INSTALLED_UI_ORIGIN" GET \
+    || fail "doctor skipped the final allowed method in: $methods"
+done
+
+headers=$'HTTP/1.1 200 OK\r\naccess-control-allow-origin: http://127.0.0.1:8987\r\naccess-control-allow-methods: POST, OPTIONS\r\n\r\n'
+if refine_cors_preflight_succeeds "$headers" "$REFINE_INSTALLED_UI_ORIGIN" GET; then
+  fail 'doctor accepted a method not present in the list'
+fi
+
 untrusted_headers=$'HTTP/1.1 200 OK\r\naccess-control-allow-origin: http://evil.invalid\r\naccess-control-allow-methods: GET\r\n\r\n'
 if refine_cors_preflight_succeeds "$untrusted_headers" "$REFINE_INSTALLED_UI_ORIGIN" GET; then
   fail 'doctor accepted a different CORS origin'
