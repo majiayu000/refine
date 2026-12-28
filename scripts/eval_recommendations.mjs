@@ -123,6 +123,9 @@ async function loadDataset(datasetPath) {
   const dataset = lines.map((line, index) => {
     try {
       const parsed = JSON.parse(line)
+      if (typeof parsed?.query !== 'string') {
+        throw new Error('query must be a string')
+      }
       if ('relevant_ids' in parsed && (!Array.isArray(parsed.relevant_ids) || parsed.relevant_ids.some((id) => typeof id !== 'string' || !id.trim()))) {
         throw new Error('relevant_ids must be an array of non-empty item IDs')
       }
@@ -140,7 +143,7 @@ async function loadDataset(datasetPath) {
       }
       return {
         id: String(parsed.id || `line-${index + 1}`),
-        query: String(parsed.query || ''),
+        query: parsed.query,
         kind: Array.isArray(parsed.relevant_ids) ? 'gold' : 'metadata_proxy',
         relevantIds: Array.isArray(parsed.relevant_ids) ? [...new Set(parsed.relevant_ids.map(String))] : [],
         expectedType: String(parsed.expected_type || ''),
