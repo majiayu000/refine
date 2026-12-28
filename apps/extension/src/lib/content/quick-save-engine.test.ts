@@ -2,7 +2,10 @@ import { expect, test } from 'bun:test'
 import { initQuickSaveEngine, type QuickSaveEngineOptions } from './quick-save-engine'
 
 // Exercise the click and resume handlers without a real tab, account or service.
-function sidebar(navigate: QuickSaveEngineOptions['navigateToTarget']) {
+function sidebar(
+  navigate: QuickSaveEngineOptions['navigateToTarget'],
+  history?: { read(): Promise<Record<string, number>>; write(rows: Record<string, number>): void },
+) {
   const location = { href: 'https://example.test/start' }
   const pending = new Map<string, string>()
   const saved: string[] = []
@@ -47,7 +50,12 @@ function sidebar(navigate: QuickSaveEngineOptions['navigateToTarget']) {
       querySelectorAll: (selector: string) => selector === 'a' ? links : [...buttons.values()],
     },
     chrome: {
-      storage: { local: { get: async () => ({}), set: async () => {} } },
+      storage: { local: {
+        get: async (keys: string[]) => history && keys.includes('imported') ? { imported: await history.read() } : {},
+        set: async (value: { imported?: Record<string, number> }) => {
+          if (value.imported) history?.write(value.imported)
+        },
+      } },
       runtime: {
         onMessage: { addListener() {} },
         sendMessage(message: { payload: { url: string } }, reply: (value: unknown) => void) {
@@ -91,6 +99,31 @@ function sidebar(navigate: QuickSaveEngineOptions['navigateToTarget']) {
     tick,
   }
 }
+
+test('a history read failure cannot erase previous import marks or block a capture', async () => {
+  for (const failures of [0, 1, Infinity]) {
+    const previous = 'https://example.test/previous'
+    const fresh = 'https://example.test/a'
+    let history: Record<string, number> = { [previous]: 123 }
+    let reads = 0, writes = 0
+    const ui = sidebar(async () => true, {
+      async read() {
+        if (++reads <= failures) throw new Error('history unavailable')
+        return { ...history }
+      },
+      write(rows) { history = rows; writes++ },
+    })
+    await ui.run(async () => {
+      await ui.visit('a')
+      ui.button('a').click()
+      await ui.tick()
+      expect(ui.saved).toEqual([fresh])
+      expect(history[previous]).toBe(123)
+      expect(writes).toBe(failures === Infinity ? 0 : 1)
+      expect(Object.keys(history).sort()).toEqual(failures === Infinity ? [previous] : [fresh, previous])
+    })
+  }
+})
 
 test('a failed jump does not auto-save on the manual retry visit', async () => {
   for (const navigate of [async () => false, async () => { throw new Error('navigation failed') }]) {

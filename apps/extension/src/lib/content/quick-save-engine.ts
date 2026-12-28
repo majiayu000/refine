@@ -168,8 +168,7 @@ export function initQuickSaveEngine(options: QuickSaveEngineOptions): void {
         importedConversationsLoaded = true
       })
       .catch(() => {
-        importedConversations = new Map()
-        importedConversationsLoaded = true
+        // An unreadable history is not empty. Retry on the next save.
       })
       .finally(() => {
         importedConversationsLoadPromise = null
@@ -195,7 +194,7 @@ export function initQuickSaveEngine(options: QuickSaveEngineOptions): void {
 
   async function markConversationImported(conversationKey: string): Promise<void> {
     await ensureImportedConversationsLoaded()
-    if (isConversationImported(conversationKey)) return
+    if (!importedConversationsLoaded || isConversationImported(conversationKey)) return
 
     importedConversations.set(conversationKey, Date.now())
     importedConversations = trimImportedConversations(importedConversations)
