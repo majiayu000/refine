@@ -109,7 +109,8 @@ function toOptionalNumber(value: unknown): number | null {
 }
 
 function toItems(value: unknown): Item[] {
-  return Array.isArray(value) ? (value as Item[]) : []
+  if (!Array.isArray(value)) throw new Error('服务未返回有效的知识条目列表')
+  return value as Item[]
 }
 
 function toConversations(value: unknown): Conversation[] {
