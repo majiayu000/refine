@@ -131,8 +131,9 @@ echo "Done."
 
 # This marker represents the complete scheduled refresh, not ingestion alone.
 if [ ${#FAILED_STEPS[@]} -eq 0 ]; then
-  mkdir -p ~/.refine
-  date -u +%Y-%m-%dT%H:%M:%SZ > ~/.refine/last-refresh-ok
+  state_dir="${REFINE_STATE_DIR:-${HOME}/.refine}"
+  mkdir -p "$state_dir"
+  date -u +%Y-%m-%dT%H:%M:%SZ > "${state_dir}/last-refresh-ok"
 fi
 
 # Propagate every user-visible failure to launchd/cron monitoring.
