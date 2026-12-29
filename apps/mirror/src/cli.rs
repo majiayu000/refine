@@ -9,7 +9,7 @@ pub struct Cli {
     #[arg(long)]
     pub db: Option<String>,
 
-    /// Display language: en or zh (default: en)
+    /// Display language: en or zh
     #[arg(long, default_value = "zh")]
     pub lang: String,
 
