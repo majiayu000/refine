@@ -28,7 +28,7 @@ Use this when your main goal is analyzing Claude Code / Codex coding sessions.
 
 ### Prerequisites
 
-- Rust 1.75+
+- Rust 1.89+
 - Bun (for extension)
 - Chromium-based browser (for loading unpacked extension)
 
