@@ -202,7 +202,7 @@ async fn test_full_search_flow() {
 
 ---
 
-### 3.3 推荐检索评测（Top1/Top3 + P95）
+### 3.3 推荐接口评测（类型/标签匹配与延迟）
 
 基于 `docs/eval/recommendation_queries.jsonl` 运行评测脚本：
 
@@ -214,8 +214,8 @@ node scripts/eval_recommendations.mjs \
 ```
 
 输出：
-- 终端打印 JSON 汇总（成功率、Top1/Top3 命中率、P95/平均延迟）。
-- `--limit` 为 1 或 2 时，结果不足以衡量 Top3。JSON 中 `top3HitRate` 和 `metadataTop3Proxy` 为 `null`，Markdown 报告注明原因；Top1、Recall@K 和 MRR@K 仍按实际请求计算。
+- 终端 JSON 汇总请求成功率、P95/平均延迟和类型/标签匹配率（`metadataTop1Proxy`、`metadataTop3Proxy`）。示例数据没有标注相关 Item ID，因此 `top1HitRate`、`top3HitRate`、`recallAtK` 和 `mrrAtK` 均为 `null`。
+- `--limit` 为 1 或 2 时，`metadataTop3Proxy` 也为 `null`。要测检索相关性，请按[固定语料评测](./search-and-api-contracts.md#固定语料评测)准备隔离数据库并使用带 `relevant_ids` 的 `recommendation_gold.jsonl`。
 - 生成 `docs/eval/recommendation_eval_latest.md` 报告，便于周度对比。
 
 可选参数：
