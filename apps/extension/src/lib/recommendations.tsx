@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { RecommendationItem, RecommendationResponse } from './api'
 import { trackContentEvent } from './content-events'
 import { markOnboardingTask } from './onboarding'
-import { SITE_SETTINGS_STORAGE_KEY, type RecommendationContext } from './content/recommendation-engine'
+import { writeSiteEnabled, type RecommendationContext } from './content/recommendation-engine'
 
 export function Recommendations() {
   const [context, setContext] = useState<(RecommendationContext & { tabId: number }) | null>(null)
@@ -55,11 +55,8 @@ export function Recommendations() {
     generation.current += 1
     setItems([])
     try {
-      const stored = await chrome.storage.local.get([SITE_SETTINGS_STORAGE_KEY])
       const key = `${context.source}:${new URL(context.url).hostname}`
-      await chrome.storage.local.set({ [SITE_SETTINGS_STORAGE_KEY]: {
-        ...stored[SITE_SETTINGS_STORAGE_KEY], [key]: !context.enabled,
-      } })
+      await writeSiteEnabled(key, !context.enabled)
       await refresh()
     } catch { setMessage('无法保存网站推荐设置，请重试') }
   }
