@@ -42,6 +42,25 @@ class CursorWrapperTest(unittest.TestCase):
                     self.fail("wrapper exceeded the test deadline")
                 return wrapper.returncode, out, err
 
+    def test_invalid_idle_timeout_is_rejected_before_launch(self):
+        # A launch attempt would fail on the non-executable device. We should
+        # instead see a configuration error without invoking the agent.
+        for idle in ("", "bad", "-1", "0", "nan", "inf", "1e100"):
+            with self.subTest(idle=idle):
+                result = subprocess.run(
+                    [sys.executable, str(WRAPPER)],
+                    input="", capture_output=True, text=True, timeout=3,
+                    env={
+                        "REFINE_CURSOR_IDLE_SECONDS": idle,
+                        "REFINE_CURSOR_WORKDIR": os.curdir,
+                        "REFINE_CURSOR_BIN": os.devnull,
+                    },
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("REFINE_CURSOR_IDLE_SECONDS must be positive", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
     def test_success_requires_clean_exit(self):
         rc, out, err = self.run_agent(SUCCESS + "\nsys.exit(7)")
         self.assertNotEqual(rc, 0)
