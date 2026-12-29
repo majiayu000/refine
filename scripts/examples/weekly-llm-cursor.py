@@ -25,10 +25,19 @@ from typing import NoReturn
 HOME = os.path.expanduser("~")
 CURSOR_BIN = os.environ.get("REFINE_CURSOR_BIN", os.path.join(HOME, ".local/bin/cr"))
 WORKDIR = os.environ.get("REFINE_CURSOR_WORKDIR", os.path.join(HOME, ".refine/cursor-llm-workdir"))
-IDLE_SECONDS = float(os.environ.get("REFINE_CURSOR_IDLE_SECONDS", "120"))
 
 
 def main() -> int:
+    try:
+        idle_seconds = float(os.environ.get("REFINE_CURSOR_IDLE_SECONDS", "120"))
+    except ValueError:
+        idle_seconds = 0.0
+    # Queue.get uses the platform lock timeout. Reject unusable values before
+    # starting the agent, including NaN, infinity and finite overflow.
+    if not 0 < idle_seconds <= threading.TIMEOUT_MAX:
+        print("REFINE_CURSOR_IDLE_SECONDS must be positive, finite and within the platform timeout limit", file=sys.stderr)
+        return 2
+
     prompt = sys.stdin.read()
     # The Rust command channel already makes us the group leader. Standalone
     # invocation needs the same isolation before any group-wide cleanup.
@@ -65,14 +74,14 @@ def main() -> int:
     threading.Thread(target=read_stderr, daemon=True).start()
 
     def kill_idle_group() -> NoReturn:
-        print(f"cursor agent idle for {IDLE_SECONDS:.0f}s; killed as hung", file=sys.stderr, flush=True)
+        print(f"cursor agent idle for {idle_seconds:g}s; killed as hung", file=sys.stderr, flush=True)
         os.killpg(os.getpgrp(), signal.SIGKILL)
         raise SystemExit(1)  # Defensive fallback if the signal has not arrived yet.
 
     result = None
     while True:
         try:
-            line = events.get(timeout=IDLE_SECONDS)
+            line = events.get(timeout=idle_seconds)
         except queue.Empty:
             kill_idle_group()
         if line is None:
@@ -90,7 +99,7 @@ def main() -> int:
 
     # stdout can close before the agent exits. The idle limit still applies.
     try:
-        rc = proc.wait(timeout=IDLE_SECONDS)
+        rc = proc.wait(timeout=idle_seconds)
     except subprocess.TimeoutExpired:
         kill_idle_group()
 
