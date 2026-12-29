@@ -4,7 +4,7 @@
 
 import { useState, useEffect } from 'react'
 import './style.css'
-import { readOnboardingTaskState, type OnboardingTaskState } from './lib/onboarding'
+import { hasOnboardingChange, readOnboardingTaskState, type OnboardingTaskState } from './lib/onboarding'
 import {
   API_TOKEN_STORAGE_KEY,
   readApiToken,
@@ -414,7 +414,7 @@ export default function Popup() {
           .catch(() => setStats({ totalItems: 0, todayExtracted: 0 }))
       }
 
-      if (changes.onboardingTasks) {
+      if (hasOnboardingChange(changes)) {
         void readOnboardingTaskState()
           .then((next) => setOnboarding(next))
           .catch(() => setOnboarding(DEFAULT_ONBOARDING_STATE))
