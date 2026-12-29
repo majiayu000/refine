@@ -2,6 +2,7 @@
 """Offline CLI regression tests for publishing the synthetic evaluation database."""
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -29,9 +30,9 @@ class SeedSearchEvalTest(unittest.TestCase):
         self.corpus.write_text(json.dumps([self.item]))
         self.db = self.root / "evaluation.sqlite"
 
-    def seed(self):
+    def seed(self, *, env=None):
         return subprocess.run([sys.executable, str(self.cli), "--db", str(self.db)],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, env=env)
 
     def test_failed_seed_can_be_retried_at_the_same_destination(self):
         self.corpus.write_text(json.dumps([self.item, self.item]))
@@ -45,6 +46,20 @@ class SeedSearchEvalTest(unittest.TestCase):
         self.assertEqual(success.returncode, 0, success.stderr)
         with closing(sqlite3.connect(self.db)) as conn:
             self.assertEqual(conn.execute("SELECT id FROM items").fetchall(), [("one",)])
+
+    @unittest.skipUnless(os.name == "posix", "requires the POSIX C locale")
+    def test_utf8_inputs_are_independent_of_process_locale(self):
+        title = "灰度发布"
+        self.item["title"] = title
+        self.corpus.write_text(json.dumps([self.item], ensure_ascii=False), encoding="utf-8")
+        with self.schema.open("a", encoding="utf-8") as schema:
+            schema.write("\n-- 中文注释\n")
+        env = {**os.environ, "LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0"}
+
+        result = self.seed(env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with closing(sqlite3.connect(self.db)) as conn:
+            self.assertEqual(conn.execute("SELECT title FROM items").fetchone(), (title,))
 
     def test_schema_failure_does_not_publish_an_empty_database(self):
         self.schema.write_text("CREATE TABLE first_step(id); INVALID SQL;")
