@@ -190,18 +190,24 @@ export async function fetchRecommendations(
   }
 }
 
+function isQuotaCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
 export async function fetchQuotaStatus(options?: RequestOptions): Promise<QuotaStatusResponse | null> {
   try {
     const { res, data } = await requestApi<QuotaStatusResponse>('/v1/quota', {}, options)
     if (!res.ok) return null
     if (data?.success !== true) return null
-    if (typeof data.used !== 'number' || typeof data.exceeded !== 'boolean') return null
+    if (typeof data.exceeded !== 'boolean' || !isQuotaCount(data.used)) return null
+    if (data.limit !== null && !isQuotaCount(data.limit)) return null
+    if (data.remaining !== null && !isQuotaCount(data.remaining)) return null
 
     return {
       success: true,
-      limit: typeof data.limit === 'number' ? data.limit : null,
+      limit: data.limit,
       used: data.used,
-      remaining: typeof data.remaining === 'number' ? data.remaining : null,
+      remaining: data.remaining,
       exceeded: data.exceeded,
     }
   } catch {
