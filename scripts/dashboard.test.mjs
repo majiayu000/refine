@@ -309,3 +309,33 @@ test('failed refresh hides obsolete funnel counts and partial or invalid summari
   assert.match(ui.funnelPanel.innerHTML, /class="funnel-value">3</)
   assert.doesNotMatch(ui.funnelPanel.innerHTML, /role="alert"|class="funnel-value">12</)
 })
+
+for (const { key, limit, label, list, more, refresh } of [
+  { key: 'items', limit: 30, label: '知识', list: 'list', more: 'moreBtn', refresh: 'refreshBtn' },
+  { key: 'conversations', limit: 20, label: '待总结', list: 'convList', more: 'convMoreBtn', refresh: 'refreshConvBtn' },
+]) {
+  test(`overlapping ${key} pages count distinct rows and keep the server cursor`, async () => {
+    const { ui, requests } = dashboard({ holdConversations: key === 'conversations' })
+    const initial = Array.from({ length: limit * 2 }, (_, i) => ({ id: String(i), title: `row-${i}` }))
+    const live = [{ id: 'new', title: 'new arrival' }, ...initial]
+    live[limit] = { ...live[limit], title: 'updated boundary row' }
+    const reply = (rows, total, next_cursor) => ({ [key]: rows, total, next_cursor })
+    if (key === 'conversations') await requests[1].reply(page('knowledge'))
+    await requests[0].reply(reply(initial.slice(0, limit), initial.length, limit))
+    ui[more].click()
+    await requests.at(-1).reply(reply(live.slice(limit, limit * 2), live.length, limit * 2))
+    const titles = () => [...ui[list].innerHTML.matchAll(/<h3>([^<]+)<\/h3>/g)].map(match => match[1])
+    const visible = live.slice(1, limit * 2).map(row => row.title)
+    assert.deepEqual(titles(), visible)
+    assert.ok(ui.statPill.textContent.includes(`${label} ${visible.length}/${live.length}`))
+    ui[more].click()
+    assert.ok(requests.at(-1).path.endsWith(`cursor=${limit * 2}&limit=${limit}`))
+    await requests.at(-1).reply(reply(live.slice(limit * 2), live.length, null))
+    assert.deepEqual(titles(), live.slice(1).map(row => row.title))
+    assert.equal(ui[more].style.display, 'none')
+
+    ui[refresh].click()
+    await requests.at(-1).reply(reply(live.slice(0, limit), live.length, limit))
+    assert.deepEqual(titles(), live.slice(0, limit).map(row => row.title))
+  })
+}
