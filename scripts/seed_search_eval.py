@@ -14,14 +14,14 @@ def main():
     parser.add_argument("--db", type=Path, required=True)
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[1]
-    corpus = json.loads((repo / "docs/eval/search_corpus.json").read_text())
+    corpus = json.loads((repo / "docs/eval/search_corpus.json").read_text(encoding="utf-8"))
     # Build out of sight on the destination filesystem. Publish only a closed,
     # committed database; link() refuses to replace a path created by any caller.
     with TemporaryDirectory(prefix=".refine-eval-", dir=args.db.parent) as staging:
         staged = Path(staging) / "seed.db"
         staged.touch(mode=0o600, exist_ok=False)
         with closing(sqlite3.connect(staged)) as conn, conn:
-            conn.executescript((repo / "packages/core/src/infra/schema.sql").read_text())
+            conn.executescript((repo / "packages/core/src/infra/schema.sql").read_text(encoding="utf-8"))
             for item in corpus:
                 conn.execute(
                     "INSERT INTO items(id,item_type,title,summary,content,tags,created_at,updated_at) "
