@@ -905,7 +905,7 @@ assert_not_contains "$legacy_output" 'legacy-repository-secret' 'legacy upgrade 
   || fail 'legacy upgrade guard ran after binary installation'
 
 # When node resolves to an absolute path, only that dirname may be prepended.
-node_home="${TEST_ROOT}/node-home"
+node_home="${TEST_ROOT}/node & portrait"
 node_cargo_home="${node_home}/.cargo"
 node_portrait_root="${TEST_ROOT}/node portrait workspace"
 node_portrait_dir="${node_portrait_root}/docs/cognitive-portraits"
@@ -922,6 +922,11 @@ env -i HOME="$node_home" CARGO_HOME="$node_cargo_home" PATH="${fake_bin}:/usr/bi
     --cognitive-portrait-root "$node_portrait_root" >/dev/null \
   || fail 'installer failed when absolute node was present'
 node_portrait_plist="${node_home}/Library/LaunchAgents/com.lifcc.refine-cognitive-portrait.plist"
+node_server_plist="${node_home}/Library/LaunchAgents/com.lifcc.refine-server.plist"
+[[ "$(fixture_plist_value "$node_server_plist" StandardErrorPath)" == "${node_home}/Library/Logs/refine-server.err.log" ]] \
+  || fail 'server log path did not survive XML escaping'
+[[ "$(fixture_plist_value "$node_portrait_plist" EnvironmentVariables:HOME)" == "$node_home" ]] \
+  || fail 'portrait HOME did not survive XML escaping'
 node_portrait_path="$(fixture_plist_value "$node_portrait_plist" 'EnvironmentVariables:PATH')"
 node_bin_resolved="${fake_bin}/node"
 if command -v realpath >/dev/null 2>&1; then
@@ -956,13 +961,15 @@ git -C "$ui_repo" init -q
 git -C "$ui_repo" add .
 git -C "$ui_repo" -c user.name='Refine Test' -c user.email='refine-test@example.invalid' \
   commit -q -m fixture
-ui_home="${TEST_ROOT}/ui home"
+ui_home="${TEST_ROOT}/ui <home>"
 ui_cargo_home="${ui_home}/.cargo"
 mkdir -p "$ui_home" "${ui_cargo_home}/bin"
 env -i HOME="$ui_home" CARGO_HOME="$ui_cargo_home" PATH="${fake_bin}:/usr/bin:/bin" \
   /bin/bash "${ui_repo}/scripts/install-local.sh" --no-start --no-cognitive-portrait >/dev/null \
   || fail 'UI-enabled installer failed'
 ui_plist="${ui_home}/Library/LaunchAgents/com.lifcc.refine-ui-dev.plist"
+[[ "$(fixture_plist_value "$ui_plist" EnvironmentVariables:HOME)" == "$ui_home" ]] \
+  || fail 'UI HOME did not survive XML escaping'
 [[ "$(fixture_plist_value "$ui_plist" StandardOutPath)" == "${ui_home}/Library/Logs/refine-ui-dev.out.log" ]] \
   || fail 'UI stdout log is not in the user log directory'
 [[ "$(fixture_plist_value "$ui_plist" StandardErrorPath)" == "${ui_home}/Library/Logs/refine-ui-dev.err.log" ]] \
