@@ -64,15 +64,14 @@ export function injectStyleOnce(styleId: string, cssText: string): void {
   document.head.appendChild(style)
 }
 
-export function persistLastExtracted(content: string, url: string, source: ConversationSource): void {
-  chrome.storage.local.set({
-    lastExtracted: {
-      content,
-      url,
-      timestamp: Date.now(),
-      source,
-    },
-  })
+export async function persistLastExtracted(content: string, url: string, source: ConversationSource): Promise<void> {
+  try {
+    await chrome.storage.local.set({
+      lastExtracted: { content, url, timestamp: Date.now(), source },
+    })
+  } catch {
+    // This preview is optional; only the durable outbox decides capture success.
+  }
 }
 
 export function enqueueConversation(
@@ -117,13 +116,15 @@ export async function persistAndEnqueueConversation(
   options: PersistAndEnqueueOptions
 ): Promise<ExtractResult> {
   const url = options.url || window.location.href
-  persistLastExtracted(options.content, url, options.source)
 
   const enqueueResult = await enqueueConversation(options.content, {
     source: options.source,
     title: options.title,
     url,
   })
+
+  // A full-size preview must not claim storage ahead of the outbox entry.
+  void persistLastExtracted(options.content, url, options.source)
 
   if (!enqueueResult.queued) {
     return {
