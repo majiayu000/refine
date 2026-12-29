@@ -9,6 +9,7 @@ import type {
   CloudUploadRequest,
   CloudUploadResult,
   QuotaStatusResponse,
+  RecommendationItem,
   RecommendationResponse,
   TrackEventRequest,
 } from './cloud-contract'
@@ -108,13 +109,22 @@ function unwrapDataEnvelope(value: unknown): unknown {
   return value
 }
 
+function isRecommendationItem(value: unknown): value is RecommendationItem {
+  if (!isRecord(value)) return false
+  return typeof value.id === 'string' && typeof value.item_type === 'string' &&
+    typeof value.title === 'string' && typeof value.summary === 'string' &&
+    typeof value.content === 'string' && typeof value.match_strategy === 'string' &&
+    typeof value.score === 'number' && Number.isFinite(value.score) &&
+    Array.isArray(value.tags) && value.tags.every((tag: unknown) => typeof tag === 'string')
+}
+
 function parseRecommendationResponse(value: unknown): RecommendationResponse | null {
   if (isRecord(value) && value.success === false) return null
   const payload = unwrapDataEnvelope(value)
   if (!isRecord(payload)) return null
   if (payload.success === false) return null
   if (typeof payload.triggered !== 'boolean') return null
-  if (!Array.isArray(payload.items)) return null
+  if (!Array.isArray(payload.items) || !payload.items.every(isRecommendationItem)) return null
   return payload as unknown as RecommendationResponse
 }
 
