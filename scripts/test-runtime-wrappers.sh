@@ -195,6 +195,15 @@ if env -i HOME="$daily_home" PATH="/usr/bin:/bin" FAKE_MIRROR_EXIT=7 \
 fi
 [[ ! -e "${daily_home}/.refine/last-refresh-ok" ]] \
   || fail 'daily refresh wrote success marker after required advice failed'
+# Use the same success marker as the catch-up scheduler, including overrides.
+custom_state="${TEST_ROOT}/custom state"
+env -i HOME="$daily_home" PATH="/usr/bin:/bin" REFINE_STATE_DIR="$custom_state" \
+  REFINE_RUNTIME_JOB_LOCK_WAIT_SECONDS=0 \
+  bash "${SCRIPT_DIR}/daily-refresh.sh" >/dev/null 2>&1 \
+  || fail 'daily refresh failed with a separate scheduler state directory'
+[[ -s "${custom_state}/last-refresh-ok" && ! -e "${daily_home}/.refine/last-refresh-ok" ]] \
+  || fail 'daily refresh did not record success exclusively in the scheduler state directory'
+
 env -i HOME="$daily_home" PATH="/usr/bin:/bin" FAKE_MIRROR_EXIT=0 \
   REFINE_RUNTIME_JOB_LOCK_WAIT_SECONDS=0 \
   bash "${SCRIPT_DIR}/daily-refresh.sh" >/dev/null 2>&1 \
