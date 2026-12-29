@@ -194,7 +194,7 @@ export function resolveQuickSaveTargetFromLink(
   if (!href) return null
 
   try {
-    const resolved = new URL(href, window.location.origin)
+    const resolved = new URL(href, link.baseURI)
     if (resolved.origin !== window.location.origin) return null
 
     const conversationKey = getConversationKey(resolved.toString())
