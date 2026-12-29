@@ -205,8 +205,21 @@ export function createHttpAdapter(): RefineApiClient {
     },
 
     getItem: async (id: string): Promise<Item | null> => {
-      const data = await requestJson<{ items?: Item[] }>('/v1/items?cursor=0&limit=200')
-      return toItems(data.items).find((item) => item.id === id) ?? null
+      // The server exposes DELETE (but not GET) by id and caps list pages at 100.
+      let cursor = 0
+      for (;;) {
+        const data = await requestJson<{ items?: Item[]; next_cursor?: number | null }>(
+          `/v1/items?cursor=${cursor}&limit=100`
+        )
+        const match = toItems(data.items).find((item) => item.id === id)
+        if (match) return match
+        const next = data.next_cursor
+        if (next === null) return null
+        if (typeof next !== 'number' || !Number.isSafeInteger(next) || next <= cursor) {
+          throw new Error('服务未返回有效的知识条目分页游标')
+        }
+        cursor = next
+      }
     },
 
     searchItems: async (query: string, limit?: number): Promise<SearchResult> => {
