@@ -149,3 +149,30 @@ describe('durable service receipts and deadlines', () => {
     await expect(fetchQuotaStatus({ timeoutMs: 5 })).resolves.toBeNull()
   })
 })
+
+describe('quota response contract', () => {
+  test('preserves measured counts and explicit unlimited values', async () => {
+    for (const fields of [
+      { limit: 5, used: 0, remaining: 5 },
+      { limit: 5, used: 5, remaining: 0 },
+      { limit: null, used: 2, remaining: null },
+    ]) {
+      const payload = { success: true, exceeded: fields.remaining === 0, ...fields }
+      globalThis.fetch = (async () => json(payload)) as unknown as typeof fetch
+      await expect(fetchQuotaStatus()).resolves.toEqual(payload)
+    }
+  })
+
+  test('does not report an unknown or malformed quota as unlimited', async () => {
+    const valid = { limit: 5, used: 2, remaining: 3 }
+    for (const fields of [
+      { used: 2, remaining: 3 }, { ...valid, limit: '5' },
+      { limit: 5, used: 2 }, { ...valid, remaining: '3' },
+      { ...valid, used: -1 }, { ...valid, limit: 1.5 },
+      { ...valid, remaining: Number.MAX_SAFE_INTEGER + 1 },
+    ]) {
+      globalThis.fetch = (async () => json({ success: true, exceeded: false, ...fields })) as unknown as typeof fetch
+      await expect(fetchQuotaStatus()).resolves.toBeNull()
+    }
+  })
+})
