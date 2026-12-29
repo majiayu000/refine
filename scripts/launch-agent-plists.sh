@@ -55,9 +55,9 @@ ${cors_xml}
   <key>ThrottleInterval</key>
   <integer>30</integer>
   <key>StandardOutPath</key>
-  <string>${HOME}/Library/Logs/refine-server.log</string>
+  <string>${home_xml}/Library/Logs/refine-server.log</string>
   <key>StandardErrorPath</key>
-  <string>${HOME}/Library/Logs/refine-server.err.log</string>
+  <string>${home_xml}/Library/Logs/refine-server.err.log</string>
 </dict>
 </plist>
 EOF
@@ -180,7 +180,7 @@ write_ui_plist() {
   <key>EnvironmentVariables</key>
   <dict>
     <key>HOME</key>
-    <string>${HOME}</string>
+    <string>${home_xml}</string>
     <key>PATH</key>
     <string>${path_xml}</string>
   </dict>
@@ -191,9 +191,9 @@ write_ui_plist() {
   <key>ThrottleInterval</key>
   <integer>30</integer>
   <key>StandardOutPath</key>
-  <string>${HOME}/Library/Logs/refine-ui-dev.out.log</string>
+  <string>${home_xml}/Library/Logs/refine-ui-dev.out.log</string>
   <key>StandardErrorPath</key>
-  <string>${HOME}/Library/Logs/refine-ui-dev.err.log</string>
+  <string>${home_xml}/Library/Logs/refine-ui-dev.err.log</string>
 </dict>
 </plist>
 EOF
@@ -205,7 +205,8 @@ write_portrait_plist() {
   local path_env="$3"
   local script_path="${installed_scripts}/cognitive-portrait.sh"
   local runtime_root="${refine_dir}"
-  local repo_xml portrait_dir_xml script_xml agent_xml path_xml refine_bin_xml
+  local repo_xml portrait_dir_xml script_xml agent_xml path_xml refine_bin_xml home_xml
+  home_xml="$(printf '%s' "$HOME" | xml_escape)"
   repo_xml="$(printf '%s' "$runtime_root" | xml_escape)"
   portrait_dir_xml="$(printf '%s' "$cognitive_portrait_dir" | xml_escape)"
   script_xml="$(printf '%s' "$script_path" | xml_escape)"
@@ -230,7 +231,7 @@ write_portrait_plist() {
   <key>EnvironmentVariables</key>
   <dict>
     <key>HOME</key>
-    <string>${HOME}</string>
+    <string>${home_xml}</string>
     <key>PATH</key>
     <string>${path_xml}</string>
     <key>REFINE_PORTRAIT_AGENT</key>
@@ -254,9 +255,9 @@ write_portrait_plist() {
     <integer>0</integer>
   </dict>
   <key>StandardOutPath</key>
-  <string>${HOME}/Library/Logs/refine-portrait.log</string>
+  <string>${home_xml}/Library/Logs/refine-portrait.log</string>
   <key>StandardErrorPath</key>
-  <string>${HOME}/Library/Logs/refine-portrait.log</string>
+  <string>${home_xml}/Library/Logs/refine-portrait.log</string>
 </dict>
 </plist>
 EOF
