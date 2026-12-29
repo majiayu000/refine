@@ -254,6 +254,22 @@ test('a malformed knowledge page preserves the rows, total and next cursor for r
   assert.match(ui.statPill.textContent, /知识 2\/2/)
 })
 
+test('a zero funnel denominator is unmeasured, whereas zero conversions can be measured', async () => {
+  const { ui, requests } = dashboard({ holdFunnel: true })
+  await requests[0].reply({ success: true, counts: zeroCounts })
+  assert.equal((ui.funnelPanel.innerHTML.match(/不适用（分母为 0）/g) || []).length, 3)
+  assert.equal((ui.funnelPanel.innerHTML.match(/class="funnel-value">0</g) || []).length, 5)
+
+  ui.refreshFunnelBtn.click()
+  await requests.at(-1).reply({ success: true, counts: {
+    ...zeroCounts, conversation_extracted: 4, recommendation_clicked: 4, knowledge_reused: 1,
+  } })
+  const panel = ui.funnelPanel.innerHTML
+  assert.match(panel, /提取→同步 0%</)        // 0 of 4
+  assert.match(panel, /曝光→点击 不适用（分母为 0）</) // 4 clicks, no exposures in the window
+  assert.match(panel, /点击→复用 25%</)       // 1 of 4
+})
+
 test('an unavailable funnel stays unknown after other panels finish, until a verified retry', async () => {
   const { ui, requests } = dashboard({ holdFunnel: true })
   const [initial, items] = requests

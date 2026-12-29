@@ -632,7 +632,7 @@
     }
 
     function toPercent(numerator, denominator) {
-      if (!denominator || denominator <= 0) return "0%"
+      if (denominator === 0) return "不适用（分母为 0）"
       return `${Math.round((numerator / denominator) * 100)}%`
     }
 
