@@ -1,6 +1,7 @@
 import { useEffect, useReducer, useState } from 'react'
 import { KeyRound, Search, Sparkles } from 'lucide-react'
 import { useStore } from './lib/store'
+import { createAuthFeedback } from './lib/auth-feedback'
 import { Spotlight } from './components/Spotlight'
 import { ItemList } from './components/ItemList'
 import { ItemDetail } from './components/ItemDetail'
@@ -18,10 +19,13 @@ export default function App() {
   const [hasAuthToken, setHasAuthToken] = useState(() => Boolean(getAuthToken()))
   const [authMessage, setAuthMessage] = useState(() => getAuthTokenError() || '')
 
+  const [beginAuthFeedback] = useState(() => createAuthFeedback(setAuthMessage))
+
   const applyAuthToken = async () => {
+    const report = beginAuthFeedback()
     const token = authTokenInput.trim()
     if (!token) {
-      setAuthMessage('请输入 Bearer token；如需移除请使用“清除”。')
+      report('请输入 Bearer token；如需移除请使用“清除”。')
       return
     }
     try {
@@ -31,22 +35,23 @@ export default function App() {
       setHasAuthToken(true)
       setAuthTokenInput('')
       const loaded = await loadItems()
-      setAuthMessage(loaded ? 'Token 已保存，数据已刷新。' : 'Token 已保存，但 API 认证仍失败。')
+      report(loaded ? 'Token 已保存，数据已刷新。' : 'Token 已保存，但列表未能刷新。')
     } catch (error) {
-      setAuthMessage(error instanceof Error ? error.message : 'Token 保存失败。')
+      report(error instanceof Error ? error.message : 'Token 保存失败。')
     }
   }
 
   const clearAuthToken = async () => {
+    const report = beginAuthFeedback()
     try {
       setAuthToken('')
       resetDiscussion()
       setHasAuthToken(false)
       setAuthTokenInput('')
       const loaded = await loadItems()
-      setAuthMessage(loaded ? 'Token 已清除，数据已刷新。' : 'Token 已清除，但匿名 API 不可用。')
+      report(loaded ? 'Token 已清除，数据已刷新。' : 'Token 已清除，但列表未能刷新。')
     } catch (error) {
-      setAuthMessage(error instanceof Error ? error.message : 'Token 清除失败。')
+      report(error instanceof Error ? error.message : 'Token 清除失败。')
     }
   }
 
