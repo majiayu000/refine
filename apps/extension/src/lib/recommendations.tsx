@@ -24,7 +24,8 @@ export function Recommendations() {
       const current = { ...next, tabId: tab.id }
       setContext(current)
       if (!next.enabled) { setMessage('此网站推荐已关闭'); return }
-      if (next.query.length < 10) { setMessage('在对话输入框输入至少 10 个字符，再刷新推荐'); return }
+      const queryLength = Array.from(next.query).length
+      if (queryLength < 10) { setMessage('在对话输入框输入至少 10 个字符，再刷新推荐'); return }
       setMessage('正在查找推荐…')
       const response: RecommendationResponse | null = await chrome.runtime.sendMessage({
         action: 'fetchRecommendations', query: next.query, options: { limit: 4, timeoutMs: 1500 },
@@ -36,7 +37,7 @@ export function Recommendations() {
       setMessage(recommendations.length ? '' : '暂无相关推荐')
       if (recommendations.length) {
         void trackContentEvent({ event_name: 'recommendation_exposed', source: next.source,
-          properties: { query_length: next.query.length, item_count: recommendations.length } }, tab.id)
+          properties: { query_length: queryLength, item_count: recommendations.length } }, tab.id)
         void markOnboardingTask('searched')
       }
     } catch {

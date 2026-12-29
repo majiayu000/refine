@@ -74,6 +74,22 @@ document.addEventListener('input',read,true);read();
     await popup.locator('.recommendations-item').first().getByRole('button', {name:'插入',exact:true}).click();
     await popup.getByText('输入或页面已变化，请刷新推荐后再插入').waitFor();
     assert.equal(await page.inputValue('#prompt-textarea'), 'Changed input after preview');
+    // Match the server's Unicode scalar-value threshold, including supplementary Han.
+    const beforeShort = requests;
+    await page.locator('#prompt-textarea').fill('𠀀'.repeat(9));
+    await popup.getByRole('button', {name:'刷新', exact:true}).click();
+    await popup.getByText('在对话输入框输入至少 10 个字符，再刷新推荐', {exact:true}).waitFor();
+    assert.equal(requests, beforeShort);
+    const beforeBoundary = events.length;
+    await page.locator('#prompt-textarea').fill('𠀀'.repeat(10));
+    await popup.getByRole('button', {name:'刷新', exact:true}).click();
+    await popup.getByText('PRIVATE_TITLE_ONE', {exact:true}).waitFor();
+    assert.equal(requests, beforeShort + 1);
+    const boundaryExposed = () => events.slice(beforeBoundary).some(e =>
+      e.event_name === 'recommendation_exposed' && e.properties?.query_length === 10);
+    const boundaryDeadline = Date.now() + 5000;
+    while (!boundaryExposed() && Date.now() < boundaryDeadline) await delay(20);
+    assert.ok(boundaryExposed(), 'ten supplementary characters must be reported as ten');
     await popup.getByRole('button', {name:'此网站：开',exact:true}).click();
     await popup.getByText('此网站推荐已关闭', {exact:true}).waitFor();
     const disabledRequests = requests;
