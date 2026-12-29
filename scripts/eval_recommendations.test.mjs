@@ -296,3 +296,24 @@ test('CLI rejects unknown arguments and missing option values before touching a 
     assert.equal(await readFile(out, 'utf8'), 'previous report')
   }
 })
+
+test('CLI rejects non-string query text before fetching or overwriting a report', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'refine-eval-query-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const dataset = join(dir, 'queries.jsonl')
+  const out = join(dir, 'report.md')
+  const stub = join(dir, 'fixture.mjs')
+  const cli = fileURLToPath(new URL('./eval_recommendations.mjs', import.meta.url))
+  await writeFile(out, 'previous report')
+  await writeFile(stub, "globalThis.fetch = async () => { console.log('unexpected fetch'); return { ok: true, json: async () => ({ success: true, items: [] }) } }")
+  for (const query of [{ text: 'nested' }, ['array'], 42, true, null]) {
+    const rows = [{ query: 'first valid query', relevant_ids: [] }, { query, relevant_ids: [] }]
+    await writeFile(dataset, rows.map(row => JSON.stringify(row)).join('\n'))
+    const run = spawnSync(process.execPath, ['--import', stub, cli, '--base-url', 'mock://fixture',
+      '--dataset', dataset, '--out', out], { encoding: 'utf8' })
+    assert.equal(run.status, 1, JSON.stringify(query))
+    assert.match(run.stderr, /line 2.*query must be a string/)
+    assert.equal(run.stdout, '')
+    assert.equal(await readFile(out, 'utf8'), 'previous report')
+  }
+})
