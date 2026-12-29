@@ -79,6 +79,22 @@ describe('HTTP adapter bearer token', () => {
   })
 })
 
+describe('HTTP item collections', () => {
+  test('rejects malformed item lists and preserves confirmed empty results', async () => {
+    const adapter = createHttpAdapter()
+    const reads = [() => adapter.getItems(), () => adapter.searchItems('fixture'), () => adapter.getItem('missing')]
+    for (const read of reads) {
+      for (const body of [{ success: true }, { success: true, items: null }, { success: true, items: {} }]) {
+        fetchMock.mockResolvedValueOnce(Response.json(body))
+        await expect(read()).rejects.toThrow('知识条目列表')
+      }
+    }
+    await expect(adapter.getItems()).resolves.toMatchObject({ items: [], total: 0 })
+    await expect(adapter.searchItems('fixture')).resolves.toMatchObject({ items: [], total: 0 })
+    await expect(adapter.getItem('missing')).resolves.toBeNull()
+  })
+})
+
 describe('HTTP adapter document errors', () => {
   test('returns null only when the document endpoint returns 404', async () => {
     fetchMock.mockResolvedValueOnce(
