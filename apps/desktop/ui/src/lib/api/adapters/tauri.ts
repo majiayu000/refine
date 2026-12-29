@@ -83,7 +83,7 @@ export function createTauriAdapter(): RefineApiClient {
 
     getItems: async (params?: ListItemsParams): Promise<ItemListResult> => {
       const data = await invoke<RawItemListResult>('get_items', {
-        item_type: params?.item_type,
+        itemType: params?.item_type,
         cursor: params?.cursor ?? 0,
         limit: params?.limit ?? 50,
       })
@@ -100,7 +100,7 @@ export function createTauriAdapter(): RefineApiClient {
         title: params.title,
         summary: params.summary,
         content: params.content,
-        item_type: params.item_type,
+        itemType: params.item_type,
         tags: params.tags,
       }),
 
