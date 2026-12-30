@@ -61,6 +61,14 @@ class CursorWrapperTest(unittest.TestCase):
                 self.assertIn("REFINE_CURSOR_IDLE_SECONDS must be positive", result.stderr)
                 self.assertNotIn("Traceback", result.stderr)
 
+    def test_non_text_diagnostics_do_not_block_a_valid_result(self):
+        # Exceed pipe capacity so a reader that dies on the first byte
+        # leaves the child blocked before it can emit its valid answer.
+        body = ("sys.stderr.buffer.write(b'\\xff' + b'log line\\n' * 262144)\n"
+                "sys.stderr.buffer.flush()\n" + SUCCESS)
+        rc, out, err = self.run_agent(body, idle="2")
+        self.assertEqual((rc, out, err), (0, "answer\n", ""))
+
     def test_success_requires_clean_exit(self):
         rc, out, err = self.run_agent(SUCCESS + "\nsys.exit(7)")
         self.assertNotEqual(rc, 0)
