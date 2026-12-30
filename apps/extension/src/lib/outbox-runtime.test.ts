@@ -408,4 +408,77 @@ describe('OutboxRuntime', () => {
     expect(snapshot.outbox[0]?.syncLeaseId).toBeUndefined()
     expect(snapshot.outbox[0]?.lastError).toBe('network failed')
   })
+
+  test('a flush requested at any completion boundary waits for its own trailing scan', async () => {
+    for (let gap = 0; gap < 14; gap++) {
+      const storage = memoryStorage({
+        stats: { totalItems: 0, todayExtracted: 0, todayDate: new Date(10_000).toDateString() },
+      })
+      const load = storage.load
+      const started = deferred<void>()
+      const releaseFirst = deferred<void>()
+      const releaseSecond = deferred<void>()
+      let reads = 0
+      storage.load = async () => {
+        if (++reads === 1) {
+          started.resolve()
+          await releaseFirst.promise
+        } else if (reads === 2) {
+          await releaseSecond.promise
+        }
+        return load()
+      }
+      const service = runtime(storage, async () => ({ success: true }))
+      const first = service.requestFlush(false)
+      await started.promise
+      releaseFirst.resolve()
+      // Sweep the microtask boundaries surrounding the last pass's completion.
+      for (let step = 0; step < gap; step++) await Promise.resolve()
+      const second = service.requestFlush(false)
+      let settled = false
+      const observed = second.then(() => { settled = true })
+      try {
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
+        expect({ gap, reads, settled }).toEqual({ gap, reads: 2, settled: false })
+      } finally {
+        releaseSecond.resolve()
+        await Promise.all([first, observed])
+      }
+      expect(settled).toBe(true)
+    }
+  })
+
+  test('a failed coalesced scan rejects without starting a detached retry', async () => {
+    const storage = memoryStorage()
+    const service = runtime(storage, async () => ({ success: true }))
+    await service.enqueue(payload('waiting'))
+    const load = storage.load
+    const started = deferred<void>()
+    const release = deferred<void>()
+    const failure = new Error('storage unavailable')
+    let reads = 0
+    storage.load = async () => {
+      if (++reads === 1) {
+        started.resolve()
+        await release.promise
+        throw failure
+      }
+      return load()
+    }
+    const first = service.requestFlush(false)
+    await started.promise
+    const second = service.requestFlush(false)
+    const outcomes = Promise.allSettled([first, second])
+    release.resolve()
+    expect(await outcomes).toEqual([
+      { status: 'rejected', reason: failure }, { status: 'rejected', reason: failure },
+    ])
+    await new Promise<void>(resolve => setTimeout(resolve, 0))
+    expect(reads).toBe(1)
+    expect(storage.current().outbox[0]?.status).toBe('pending')
+
+    await service.requestFlush(false)
+    expect(storage.current().outbox[0]?.status).toBe('sent')
+    expect(storage.current().stats.totalItems).toBe(1)
+  })
 })
