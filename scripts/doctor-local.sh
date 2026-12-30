@@ -69,13 +69,18 @@ have_cmd() {
   command -v "$1" >/dev/null 2>&1
 }
 
-mtime_epoch() {
-  local path="$1"
-  if stat -f %m "$path" >/dev/null 2>&1; then
-    stat -f %m "$path"
-  else
-    stat -c %Y "$path"
-  fi
+refresh_marker_epoch() {
+  # The writer records the last complete refresh in UTC. Copying or touching
+  # this file changes its mtime without running a refresh.
+  perl -MTime::Local=timegm -e '
+    my $line = <STDIN>;
+    defined $line && !defined(<STDIN>) or exit 1;
+    $line =~ /\A([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]+)?Z(?:\r?\n)?\z/ or exit 1;
+    my $year = $1 < 1000 ? $1 - 1900 : $1;
+    my $epoch = eval { timegm($6, $5, $4, $3, $2 - 1, $year) };
+    defined $epoch or exit 1;
+    print $epoch;
+  ' < "$1"
 }
 
 mtime_text() {
@@ -585,20 +590,26 @@ check_db() {
 }
 
 check_freshness() {
-  local stamp="${HOME}/.refine/last-refresh-ok"
+  local stamp="${REFINE_STATE_DIR:-${HOME}/.refine}/last-refresh-ok"
   if [[ ! -f "$stamp" ]]; then
     warn "missing refresh success marker: $stamp"
     return
   fi
 
-  local now last age_hours
+  local now last age age_hours
+  if ! last="$(refresh_marker_epoch "$stamp")"; then
+    warn "invalid refresh success marker: $stamp"
+    return
+  fi
   now="$(date +%s)"
-  last="$(mtime_epoch "$stamp")"
-  age_hours=$(( (now - last) / 3600 ))
-  if [[ "$age_hours" -le 36 ]]; then
-    pass "daily refresh marker fresh (${age_hours}h old): $(cat "$stamp" 2>/dev/null || true)"
+  age=$((now - last))
+  age_hours=$((age / 3600))
+  if (( age < 0 )); then
+    warn "daily refresh marker is in the future: $stamp"
+  elif (( age <= 36 * 3600 )); then
+    pass "daily refresh marker fresh (${age_hours}h old)"
   else
-    warn "daily refresh marker stale (${age_hours}h old): $(cat "$stamp" 2>/dev/null || true)"
+    warn "daily refresh marker stale (${age_hours}h old)"
   fi
 }
 

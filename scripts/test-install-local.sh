@@ -530,12 +530,16 @@ grep -Fxq "cognitive_portrait_root=${test_home}/.refine" "${test_home}/.refine/i
 grep -Fxq "cognitive_portrait_dir=${portrait_dir}" "${test_home}/.refine/install-manifest" \
   || fail 'repeated install switched the configured portrait archive'
 
+# A restored old marker has a new mtime, but records no recent refresh.
+printf '%s\n' '2001-01-01T00:00:00Z' > "${test_home}/.refine/last-refresh-ok"
 healthy_doctor_output="$(env -i \
   HOME="$test_home" \
   CARGO_HOME="$test_cargo_home" \
   PATH="${fake_bin}:${test_cargo_home}/bin:/usr/bin:/bin" \
   EXPECT_ANON=1 \
   /bin/bash "${SCRIPT_DIR}/doctor-local.sh" --no-ui-dev 2>&1 || true)"
+assert_contains "$healthy_doctor_output" 'WARN daily refresh marker stale' \
+  'Doctor used the copied marker mtime instead of the recorded success'
 assert_contains "$healthy_doctor_output" 'PASS disabled LaunchAgent label unloaded: com.lifcc.refine-ui-dev' \
   'Doctor did not prove the disabled UI label is unloaded'
 assert_contains "$healthy_doctor_output" 'PASS disabled service port is not listening: 8987' \
