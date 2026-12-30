@@ -187,7 +187,7 @@ describe('recommendation response rows', () => {
   test('keeps valid direct and wrapped responses including empty lists', async () => {
     for (const data of [payload, { ...payload, items: [] }]) {
       for (const body of [data, { success: true, data }]) {
-        globalThis.fetch = async () => json(body)
+        globalThis.fetch = (async () => json(body)) as unknown as typeof fetch
         await expect(fetchRecommendations(payload.query)).resolves.toEqual(data)
       }
     }
@@ -202,7 +202,7 @@ describe('recommendation response rows', () => {
     ]) {
       const data = { ...payload, items: [row, bad] }
       for (const body of [data, { success: true, data }]) {
-        globalThis.fetch = async () => json(body)
+        globalThis.fetch = (async () => json(body)) as unknown as typeof fetch
         await expect(fetchRecommendations(payload.query)).resolves.toBeNull()
       }
     }
