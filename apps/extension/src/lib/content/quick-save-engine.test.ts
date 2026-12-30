@@ -51,7 +51,8 @@ function sidebar(
     },
     chrome: {
       storage: { local: {
-        get: async (keys: string[]) => history && keys.includes('imported') ? { imported: await history.read() } : {},
+        get: (keys: string[]) => history && keys.includes('imported')
+          ? history.read().then(imported => ({ imported })) : Promise.resolve({}),
         set: async (value: { imported?: Record<string, number> }) => {
           if (value.imported) history?.write(value.imported)
         },
@@ -192,5 +193,30 @@ test('a late navigation failure and a stale reset cannot release a newer request
     expect(ui.saved).toEqual(['https://example.test/b'])
     expect(ui.button('b').dataset.state).toBe('imported')
     expect(ui.pending.size).toBe(0)
+  })
+})
+
+test('a synchronous history failure after queueing must not report a failed capture', async () => {
+  let reads = 0, writes = 0
+  const ui = sidebar(async () => true, {
+    read() {
+      // The initial and click-time reads fail asynchronously. Chrome may
+      // instead throw synchronously if its context is invalidated afterward.
+      if (++reads <= 2) return Promise.reject(new Error('history unavailable'))
+      throw new Error('history unavailable')
+    },
+    write() { writes++ },
+  })
+  await ui.run(async () => {
+    await ui.visit('a')
+    const button = ui.button('a')
+    button.click()
+    await ui.tick()
+    expect(reads).toBe(3)
+    expect(writes).toBe(0)
+    expect(ui.saved).toEqual(['https://example.test/a'])
+    expect(button.dataset.state).toBe('imported')
+    expect(button.disabled).toBe(false)
+    expect(ui.toasts[ui.toasts.length - 1]).toBe('会话已保存在本地队列，服务接收后再提炼')
   })
 })
