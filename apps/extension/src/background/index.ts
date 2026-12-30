@@ -24,6 +24,7 @@ import {
   RETRY_MAX_DELAY_MS,
 } from '../lib/config'
 import { OutboxRuntime, type OutboxSnapshot } from '../lib/outbox-runtime'
+import { setOutboxFields } from '../lib/outbox-storage'
 import { createInvalidationGuard } from '../lib/invalidation-guard'
 import { CONTENT_EVENT_ACTION, validateContentEvent } from '../lib/content-events'
 import type {
@@ -136,7 +137,7 @@ async function loadSnapshot(): Promise<OutboxSnapshot> {
 }
 
 async function saveSnapshot(snapshot: OutboxSnapshot): Promise<void> {
-  await chrome.storage.local.set({
+  await setOutboxFields(chrome.storage.local, {
     [STATS_KEY]: snapshot.stats,
     [OUTBOX_KEY]: snapshot.outbox,
     [SYNC_STATE_KEY]: snapshot.syncState,
