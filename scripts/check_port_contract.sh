@@ -8,6 +8,12 @@ stale_pattern='localhost:8787|127\.0\.0\.1:8787|localhost:5567|127\.0\.0\.1:5567
 if git grep -nE "$stale_pattern" -- apps docs CHANGELOG.md scripts/import_claude_code.sh scripts/eval_recommendations.mjs; then
   echo "Found stale local API port references. Use 21567 with fallback ports 21568..21570." >&2
   exit 1
+else
+  scan_status=$?
+  if [[ "$scan_status" -ne 1 ]]; then
+    echo "Cannot check tracked files for stale local API ports (git grep exited ${scan_status})." >&2
+    exit "$scan_status"
+  fi
 fi
 
 grep -q 'REFINE_SERVER_HOST' apps/server/README.md
