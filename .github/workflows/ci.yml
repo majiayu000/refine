@@ -50,6 +50,7 @@ jobs:
           bash scripts/test-runtime-wrappers.sh
           bash scripts/test-weekly-insights.sh
           bash scripts/test-catch-up.sh
+          bash scripts/test-import-claude-code.sh
           bash scripts/test-local-ui-contract.sh
           node --test scripts/eval_recommendations.test.mjs
 

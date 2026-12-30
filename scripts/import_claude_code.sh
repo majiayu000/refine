@@ -351,13 +351,12 @@ for file in "${ordered[@]}"; do
   fi
 
   payload="$(jq -Rs \
-    --arg content "$(cat "$convo_tmp")" \
     --arg url "$url" \
     --arg source "$SOURCE" \
     --arg title "$title" \
     --arg captured_at "$captured_at" \
     --arg idempotency_key "$idempotency_key" \
-    '{content:$content,url:$url,source:$source,title:$title,captured_at:$captured_at,idempotency_key:$idempotency_key}' < /dev/null)"
+    '{content:(rtrimstr("\n")),url:$url,source:$source,title:$title,captured_at:$captured_at,idempotency_key:$idempotency_key}' < "$convo_tmp")"
   rm -f "$convo_tmp"
 
   if [[ "$DRY_RUN" -eq 1 ]]; then
