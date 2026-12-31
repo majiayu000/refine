@@ -168,6 +168,9 @@ if [[ -n "${FAKE_REFINE_LOG:-}" ]]; then
   printf '%s\n' "$*" >> "$FAKE_REFINE_LOG"
 fi
 if [[ "${1:-}" == 'ingest-sessions' ]]; then
+  if [[ -n "${FAKE_REFINE_INGEST_DIAGNOSTIC:-}" ]]; then
+    printf '%s\n' "$FAKE_REFINE_INGEST_DIAGNOSTIC" >&2
+  fi
   exit "${FAKE_REFINE_INGEST_EXIT:-0}"
 fi
 exit 0
@@ -210,6 +213,31 @@ env -i HOME="$daily_home" PATH="/usr/bin:/bin" FAKE_MIRROR_EXIT=0 \
   || fail 'daily refresh did not succeed with all required steps healthy'
 [[ -f "${daily_home}/.refine/last-refresh-ok" ]] \
   || fail 'daily refresh omitted success marker after complete success'
+
+# An earlier partial-ingest diagnostic must not trigger derived work after a
+# fatal ingest. A terminal partial does refresh stored data, without success.
+daily_ingest_log="${TEST_ROOT}/daily-ingest.log"
+partial_state="${TEST_ROOT}/partial-state"
+check_daily_ingest() {
+  local diagnostic="$1" expected="$2"
+  : > "$daily_ingest_log"
+  if env -i HOME="$daily_home" PATH="/usr/bin:/bin" REFINE_STATE_DIR="$partial_state" \
+    REFINE_RUNTIME_LOCK_ACTIVE=1 FAKE_REFINE_LOG="$daily_ingest_log" \
+    FAKE_REFINE_INGEST_EXIT=42 FAKE_REFINE_INGEST_DIAGNOSTIC="$diagnostic" \
+    bash "${SCRIPT_DIR}/daily-refresh.sh" >/dev/null 2>&1; then
+    fail 'daily refresh reported success after an unsuccessful ingest'
+  fi
+  [[ "$(cat "$daily_ingest_log")" == "$expected" ]] \
+    || fail 'daily refresh classified the ingest using the wrong diagnostic'
+  [[ ! -e "${partial_state}/last-refresh-ok" ]] \
+    || fail 'daily refresh marked an unsuccessful ingest as complete'
+}
+check_daily_ingest $'Error: 摄入不完整: previous run\nError: session read failed' \
+  'ingest-sessions --latest 80'
+check_daily_ingest $'Error: session read failed\nError: 摄入不完整（格式变化）' \
+  $'ingest-sessions --latest 80\ncheck-search-index'
+check_daily_ingest $'Error: 摄入不完整: 瞬态失败 1, 本次相关隔离 0\nWARN: retry later' \
+  $'ingest-sessions --latest 80\ncheck-search-index'
 
 # Weekly analysis must use the same bounded Remem-only ingest and must not
 # generate derived insights after ingestion fails.

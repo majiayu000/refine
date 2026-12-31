@@ -70,12 +70,18 @@ ingest_output="$(mktemp)"
 trap 'rm -f "$ingest_output"' EXIT
 if refine ingest-sessions --latest "$REFINE_INGEST_LATEST" 2>&1 | tee "$ingest_output"; then
   echo "Step 1: ingest-sessions completed successfully"
-elif grep -q '^Error: 摄入不完整:' "$ingest_output"; then
+else
+  # Classify the terminal CLI error, not an earlier diagnostic in the same log.
+  ingest_error="$(grep '^Error: ' "$ingest_output" | tail -n 1 || true)"
+  case "$ingest_error" in
+    "Error: 摄入不完整"|"Error: 摄入不完整:"*|"Error: 摄入不完整："*|"Error: 摄入不完整（"*) ;;
+    *)
+      echo "ERROR: ingest-sessions failed; refusing to refresh derived reports" >&2
+      exit 1
+      ;;
+  esac
   echo "WARNING: ingest-sessions finished incomplete; refreshing stored observations only; coverage excludes failed/quarantined sessions" >&2
   FAILED_STEPS+=("ingest-sessions (incomplete)")
-else
-  echo "ERROR: ingest-sessions failed; refusing to refresh derived reports" >&2
-  exit 1
 fi
 
 # 2. Refresh local scores and advice after ingestion completes, including a
