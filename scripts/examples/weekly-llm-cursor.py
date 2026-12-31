@@ -57,6 +57,10 @@ def main() -> int:
         text=True,
     )
 
+    # Diagnostics are best-effort. Keep draining the pipe if a child emits
+    # bytes outside the locale encoding; stdout answers are still strict.
+    proc.stderr.reconfigure(errors="replace")
+
     events: "queue.Queue[str | None]" = queue.Queue()
     stderr_tail: list[str] = []
 
