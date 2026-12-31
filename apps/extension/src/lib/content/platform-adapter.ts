@@ -72,9 +72,23 @@ export function extractConversationBySelectors(
   })
 
   const messages: string[] = []
+  const captured = new Map<Element, { role: ConversationTurn['role']; content: string }>()
   for (const { role, el } of orderedTurns) {
     const content = normalizeText((el as HTMLElement).innerText || el.textContent || '')
     if (!content) continue
+    // A provider's fallback selector can match both a turn wrapper and
+    // its text container. Suppress only the same text under a captured ancestor
+    // of the same role, not a repeated message elsewhere in the transcript.
+    let duplicate = false
+    for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+      const ancestor = captured.get(parent)
+      if (ancestor?.role === role && ancestor.content === content) {
+        duplicate = true
+        break
+      }
+    }
+    if (duplicate) continue
+    captured.set(el, { role, content })
     messages.push(`${role}: ${content}`)
   }
 
