@@ -93,6 +93,31 @@ describe('HTTP item collections', () => {
     await expect(adapter.searchItems('fixture')).resolves.toMatchObject({ items: [], total: 0 })
     await expect(adapter.getItem('missing')).resolves.toBeNull()
   })
+
+  test('finds older items using the server cursor, ignoring stale totals', async () => {
+    const firstPage = Array.from({ length: 100 }, (_, n) => ({ id: String(n) }))
+    fetchMock.mockResolvedValueOnce(Response.json({ items: firstPage, total: 100, next_cursor: 100 }))
+    fetchMock.mockResolvedValueOnce(Response.json({ items: [{ id: 'older' }], next_cursor: null }))
+
+    await expect(createHttpAdapter().getItem('older')).resolves.toEqual({ id: 'older' })
+    expect(fetchMock.mock.calls.map(([url]) => new URL(url).search)).toEqual([
+      '?cursor=0&limit=100', '?cursor=100&limit=100',
+    ])
+  })
+
+  test('propagates later page failures instead of reporting a missing item', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ items: [{ id: 'first' }], next_cursor: 1 }))
+    fetchMock.mockRejectedValueOnce(new Error('second page unavailable'))
+    await expect(createHttpAdapter().getItem('missing')).rejects.toThrow('second page unavailable')
+  })
+
+  test('rejects malformed or non-advancing cursors instead of claiming absence', async () => {
+    const adapter = createHttpAdapter()
+    for (const next_cursor of [undefined, '1', -1, 0, 0.5]) {
+      fetchMock.mockResolvedValueOnce(Response.json({ items: [], next_cursor }))
+      await expect(adapter.getItem('missing')).rejects.toThrow('分页游标')
+    }
+  })
 })
 
 describe('HTTP adapter document errors', () => {
