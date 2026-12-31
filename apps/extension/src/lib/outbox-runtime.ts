@@ -95,15 +95,20 @@ export class OutboxRuntime {
     this.normalFlushDirty = true
     if (this.normalFlushPromise) return this.normalFlushPromise
 
-    const run = this.flushQueue.run(async () => {
-      while (this.normalFlushDirty) {
+    this.normalFlushPromise = this.flushQueue.run(async () => {
+      try {
+        while (this.normalFlushDirty) {
+          this.normalFlushDirty = false
+          await this.flushPass(false)
+        }
+      } finally {
+        // Retire the active handle before this queue operation settles. A
+        // caller arriving afterward needs the promise for its own next pass.
+        // On failure every coalesced caller rejects; the next explicit/alarm
+        // request retries durable work instead of launching an unowned retry.
         this.normalFlushDirty = false
-        await this.flushPass(false)
+        this.normalFlushPromise = null
       }
-    })
-    this.normalFlushPromise = run.finally(() => {
-      this.normalFlushPromise = null
-      if (this.normalFlushDirty) void this.requestFlush(false)
     })
     return this.normalFlushPromise
   }
