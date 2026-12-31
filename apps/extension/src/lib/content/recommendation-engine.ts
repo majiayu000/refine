@@ -15,6 +15,22 @@ interface RecommendationEngineOptions {
 
 export const SITE_SETTINGS_STORAGE_KEY = '__refine_recommendation_enabled_by_site'
 
+function settingKey(site: string): string {
+  return `${SITE_SETTINGS_STORAGE_KEY}.${site}`
+}
+
+export async function readSiteEnabled(site: string): Promise<boolean> {
+  const key = settingKey(site)
+  const stored = await chrome.storage.local.get([key, SITE_SETTINGS_STORAGE_KEY])
+  if (typeof stored[key] === 'boolean') return stored[key]
+  return stored[SITE_SETTINGS_STORAGE_KEY]?.[site] !== false
+}
+
+export async function writeSiteEnabled(site: string, enabled: boolean): Promise<void> {
+  // Distinct sites can be toggled concurrently from different popup windows.
+  await chrome.storage.local.set({ [settingKey(site)]: enabled })
+}
+
 /** Page bridge only. Private recommendations are fetched and rendered by the popup. */
 export function initRecommendationEngine(options: RecommendationEngineOptions): void {
   let activeInput: HTMLElement | null = null
@@ -44,12 +60,12 @@ export function initRecommendationEngine(options: RecommendationEngineOptions): 
     if (message.action === 'getRecommendationContext') {
       const input = activeInput?.isConnected ? activeInput : findInput()
       activeInput = input
-      chrome.storage.local.get([SITE_SETTINGS_STORAGE_KEY]).then((stored) => {
+      readSiteEnabled(siteSettingKey).then((enabled) => {
         sendResponse({
           source: options.source,
           query: input ? readInput(input).trim() : '',
           url: window.location.href,
-          enabled: stored[SITE_SETTINGS_STORAGE_KEY]?.[siteSettingKey] !== false,
+          enabled,
         } satisfies RecommendationContext)
       }).catch(() => sendResponse(null))
       return true
