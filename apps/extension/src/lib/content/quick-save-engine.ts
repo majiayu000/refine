@@ -159,8 +159,8 @@ export function initQuickSaveEngine(options: QuickSaveEngineOptions): void {
     if (importedConversationsLoaded) return
     if (importedConversationsLoadPromise) return importedConversationsLoadPromise
 
-    importedConversationsLoadPromise = chrome.storage.local
-      .get([options.importedStorageKey])
+    importedConversationsLoadPromise = Promise.resolve()
+      .then(() => chrome.storage.local.get([options.importedStorageKey]))
       .then((stored) => {
         importedConversations = trimImportedConversations(
           buildImportedConversationMap(stored[options.importedStorageKey])

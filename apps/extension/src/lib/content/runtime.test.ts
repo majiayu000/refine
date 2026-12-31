@@ -3,11 +3,15 @@ import { OutboxRuntime, type OutboxSnapshot } from '../outbox-runtime'
 import { persistAndEnqueueConversation } from './runtime'
 import type { ConversationPayload } from '../types'
 
-for (const [cap, queued, cached] of [[8192, true, false], [16384, true, true], [2048, false, false]] as const) {
-  test(`capture and preview under a ${cap}-byte storage budget`, async () => {
+for (const [cap, queued, cached, callback] of [
+  [8192, true, false, 'ok'], [16384, true, true, 'ok'], [2048, false, false, 'ok'],
+  [16384, true, true, 'throw'], [16384, true, true, 'reject'], [2048, false, false, 'throw'],
+] as const) {
+  test(`capture and preview under a ${cap}-byte storage budget (callback: ${callback})`, async () => {
     const previous = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
     const values: Record<string, unknown> = {}
     let enqueueCalls = 0
+    let callbackCalls = 0
     const local = {
       async get(keys: string[]) {
         return Object.fromEntries(keys.map(key => [key, values[key]]))
@@ -44,6 +48,11 @@ for (const [cap, queued, cached] of [[8192, true, false], [16384, true, true], [
       const content = 'x'.repeat(5000)
       const result = await persistAndEnqueueConversation({
         content, source: 'claude', url: 'https://example.test/chat', title: 'Synthetic',
+        onQueued() {
+          callbackCalls++
+          if (callback === 'throw') throw new Error('history unavailable')
+          if (callback === 'reject') return Promise.reject(new Error('history unavailable'))
+        },
       })
       expect(result).toEqual(queued ? { success: true, length: 5000 }
         : { success: false, message: 'QUOTA_BYTES quota exceeded' })
@@ -52,6 +61,7 @@ for (const [cap, queued, cached] of [[8192, true, false], [16384, true, true], [
       expect(stats.todayExtracted).toBe(queued ? 1 : 0)
       expect(Boolean(values.lastExtracted)).toBe(cached)
       expect(enqueueCalls).toBe(1)
+      expect(callbackCalls).toBe(queued ? 1 : 0)
     } finally {
       if (previous) Object.defineProperty(globalThis, 'chrome', previous)
       else Reflect.deleteProperty(globalThis, 'chrome')

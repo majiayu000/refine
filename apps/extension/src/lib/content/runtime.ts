@@ -134,7 +134,12 @@ export async function persistAndEnqueueConversation(
   }
 
   if (options.onQueued) {
-    await options.onQueued()
+    try {
+      await options.onQueued()
+    } catch {
+      // The outbox has committed; optional post-save bookkeeping must not
+      // turn an accepted capture into a failure and encourage a duplicate.
+    }
   }
 
   return {
