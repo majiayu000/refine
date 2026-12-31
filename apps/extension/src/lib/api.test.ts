@@ -176,3 +176,35 @@ describe('quota response contract', () => {
     }
   })
 })
+
+describe('recommendation response rows', () => {
+  const row = {
+    id: 'r1', item_type: 'knowledge', title: 'Title', summary: '', content: 'Text',
+    tags: ['fixture'], match_strategy: 'keyword_match', score: 0.5,
+  }
+  const payload = { triggered: true, query: 'fixture query', items: [row] }
+
+  test('keeps valid direct and wrapped responses including empty lists', async () => {
+    for (const data of [payload, { ...payload, items: [] }]) {
+      for (const body of [data, { success: true, data }]) {
+        globalThis.fetch = (async () => json(body)) as unknown as typeof fetch
+        await expect(fetchRecommendations(payload.query)).resolves.toEqual(data)
+      }
+    }
+  })
+
+  test('rejects the whole response when a row cannot be rendered or reused', async () => {
+    for (const bad of [
+      null, { ...row, id: null }, { ...row, item_type: [] }, { ...row, title: {} },
+      { ...row, summary: null }, { ...row, content: {} }, { ...row, match_strategy: {} },
+      { ...row, score: '0.5' }, { ...row, tags: undefined }, { ...row, tags: 'tag' },
+      { ...row, tags: [{}] },
+    ]) {
+      const data = { ...payload, items: [row, bad] }
+      for (const body of [data, { success: true, data }]) {
+        globalThis.fetch = (async () => json(body)) as unknown as typeof fetch
+        await expect(fetchRecommendations(payload.query)).resolves.toBeNull()
+      }
+    }
+  })
+})
