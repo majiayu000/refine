@@ -115,7 +115,14 @@ async function checkReportDestination(datasetPath, outPath) {
 
 async function loadDataset(datasetPath) {
   const raw = await fs.readFile(datasetPath)
-  const lines = raw.toString('utf8')
+  // Lossy decoding can turn corrupt query text or gold IDs into valid-looking labels.
+  let decoded
+  try {
+    decoded = new TextDecoder('utf-8', { fatal: true }).decode(raw)
+  } catch {
+    throw new Error('Dataset must be valid UTF-8')
+  }
+  const lines = decoded
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line.length > 0)

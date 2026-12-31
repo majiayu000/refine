@@ -317,3 +317,36 @@ test('CLI rejects non-string query text before fetching or overwriting a report'
     assert.equal(await readFile(out, 'utf8'), 'previous report')
   }
 })
+
+test('CLI rejects malformed UTF-8 before fetching or replacing a report', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'refine-eval-utf8-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const dataset = join(dir, 'queries.jsonl')
+  const out = join(dir, 'report.md')
+  const stub = join(dir, 'fixture.mjs')
+  const cli = fileURLToPath(new URL('./eval_recommendations.mjs', import.meta.url))
+  const query = 'synthetic query �'
+  await writeFile(stub, `globalThis.fetch = async (url) => {
+    console.log('fetch: ' + new URL(url).searchParams.get('q'))
+    return { ok: true, json: async () => ({ success: true, items: [] }) }
+  }`)
+  const run = () => spawnSync(process.execPath, ['--import', stub, cli, '--base-url', 'mock://fixture',
+    '--dataset', dataset, '--out', out], { encoding: 'utf8' })
+  await writeFile(out, 'previous report')
+  for (const [prefix, bytes, suffix] of [
+    ['{"query":"synthetic query ', [0xff], '","relevant_ids":[]}'],
+    ['{"query":"synthetic query","relevant_ids":["item-', [0xe2, 0x82], '"]}'],
+  ]) {
+    await writeFile(dataset, Buffer.concat([Buffer.from(prefix), Buffer.from(bytes), Buffer.from(suffix)]))
+    const result = run()
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /valid UTF-8/)
+    assert.equal(result.stdout, '')
+    assert.equal(await readFile(out, 'utf8'), 'previous report')
+  }
+  // A deliberately encoded U+FFFD is valid and must not be confused with decoder recovery.
+  await writeFile(dataset, JSON.stringify({ query, relevant_ids: [] }))
+  const valid = run()
+  assert.equal(valid.status, 0, valid.stderr)
+  assert.ok(valid.stdout.includes('fetch: ' + query))
+})
