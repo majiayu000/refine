@@ -80,10 +80,16 @@ need_cmd git
 
 cd "$repo_root"
 
-if [[ "$allow_dirty" != "1" && -n "$(git status --porcelain)" ]]; then
-  echo "[release-local] ERROR: working tree is dirty. Commit/stash changes or pass --allow-dirty." >&2
-  git status --short >&2
-  exit 1
+if [[ "$allow_dirty" != "1" ]]; then
+  working_tree_status="$(git status --porcelain)" || {
+    echo "[release-local] ERROR: cannot verify the working tree state." >&2
+    exit 1
+  }
+  if [[ -n "$working_tree_status" ]]; then
+    echo "[release-local] ERROR: working tree is dirty. Commit/stash changes or pass --allow-dirty." >&2
+    printf '%s\n' "$working_tree_status" >&2
+    exit 1
+  fi
 fi
 
 run bash scripts/check_port_contract.sh
