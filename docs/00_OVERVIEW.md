@@ -42,14 +42,14 @@
 | [11_API_SPEC.md](./11_API_SPEC.md) | Tauri/HTTP API 规格 | ✅ |
 | [12_TESTING.md](./12_TESTING.md) | 测试策略 | ✅ |
 | [15_RELEASE_CHECKLIST.md](./15_RELEASE_CHECKLIST.md) | 发布检查清单（观测/告警/回滚/FAQ） | ✅ |
-| [TECH_STACK.md](../TECH_STACK.md) | 技术选型 | ✅ |
-| [PRODUCT.md](../PRODUCT.md) | 产品形态设计 | ✅ |
+| [TECH_STACK.md](./TECH_STACK.md) | 技术选型 | ✅ |
+| [PRODUCT.md](./PRODUCT.md) | 产品形态设计 | ✅ |
 
 ### 代码实现
 
 | 文件 | 说明 | 状态 |
 |-----|------|------|
-| [Spotlight.tsx](../apps/desktop/ui/src/components/spotlight/Spotlight.tsx) | 全局搜索组件 | ✅ |
+| [Spotlight.tsx](../apps/desktop/ui/src/components/Spotlight.tsx) | 全局搜索组件 | ✅ |
 
 ---
 
@@ -103,7 +103,7 @@
 
 ![Refine 浏览器扩展面板](./images/extension-dashboard.png)
 
-完整产品形态说明见 [PRODUCT.md](../PRODUCT.md)。
+完整产品形态说明见 [PRODUCT.md](./PRODUCT.md)。
 
 ---
 
