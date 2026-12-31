@@ -835,6 +835,14 @@
       return { ok: res.ok, status: res.status, data }
     }
 
+    // Offset pages can overlap if newer rows arrived since the first request.
+    // Keep the original order, but use the latest data for a repeated ID.
+    function mergePage(previous, loaded) {
+      const byId = new Map(previous.map(row => [row.id, row]))
+      for (const row of loaded) byId.set(row.id, row)
+      return Array.from(byId.values())
+    }
+
     let activeItemRequest = null
 
     async function loadItems(reset = true) {
@@ -862,7 +870,7 @@
         if (signal.aborted) return
         if (!resp.ok || resp.data?.success === false || !Array.isArray(resp.data?.items)) throw resp
         const loaded = resp.data.items
-        state.items = reset ? loaded : state.items.concat(loaded)
+        state.items = reset ? loaded : mergePage(state.items, loaded)
         state.itemsTotal = state.query ? loaded.length : Number(resp.data.total ?? state.items.length)
         state.nextCursor = state.query ? null : resp.data.next_cursor ?? null
         setNotice(`已加载 ${state.items.length}/${state.itemsTotal} 条知识`)
@@ -906,7 +914,7 @@
         if (!resp.ok || resp.data?.success === false || !Array.isArray(resp.data?.conversations)) throw resp
 
         const loaded = resp.data.conversations
-        state.conversations = reset ? loaded : state.conversations.concat(loaded)
+        state.conversations = reset ? loaded : mergePage(state.conversations, loaded)
         state.convTotal = Number(resp.data.total ?? state.conversations.length)
         state.convNextCursor = resp.data.next_cursor ?? null
       } catch (err) {
