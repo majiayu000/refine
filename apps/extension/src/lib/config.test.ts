@@ -66,3 +66,47 @@ describe('extension API token storage', () => {
     }
   })
 })
+
+// Check the storage boundary as well as the live probe path. All fetches
+// below are mocked; no real local server or API token is needed.
+describe('extension API discovery cache', () => {
+  const now = 1_000_000
+  const cases = [
+    { name: 'fresh discovered port', entry: { port: 21570, ts: now - 1 }, cached: 21570 },
+    { name: 'last millisecond of TTL', entry: { port: 21569, ts: now - 299_999 }, cached: 21569 },
+    { name: 'expired cache', entry: { port: 21570, ts: now - 300_000 } },
+    { name: 'clock rollback', entry: { port: 21570, ts: now + 1 } },
+    { name: 'out-of-range cached port', entry: { port: 21800, ts: now } },
+    { name: 'string port', entry: { port: '21570', ts: now } },
+    { name: 'missing port', entry: { ts: now } },
+    { name: 'string timestamp', entry: { port: 21570, ts: String(now) } },
+    { name: 'nonfinite timestamp', entry: { port: 21570, ts: Infinity } },
+    { name: 'absent timestamp', entry: { port: 21570 } },
+  ]
+  for (const { name, entry, cached } of cases) {
+    test(name, async () => {
+      const previousBase = process.env.PLASMO_PUBLIC_REFINE_API_BASE
+      const previousFetch = globalThis.fetch
+      const previousNow = Date.now
+      delete process.env.PLASMO_PUBLIC_REFINE_API_BASE
+      Date.now = () => now
+      storage.refine_server_port = entry
+      const probes: string[] = []
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        probes.push(String(input))
+        return new Response('Refine cloud API', { status: 200 })
+      }) as typeof fetch
+
+      try {
+        await expect(discoverCloudApiBase()).resolves.toBe(`http://localhost:${cached ?? 21567}`)
+        expect(probes).toEqual(cached === undefined ? ['http://localhost:21567/health'] : [])
+        expect(storage.refine_server_port).toEqual(cached === undefined ? { port: 21567, ts: now } : entry)
+      } finally {
+        Date.now = previousNow
+        globalThis.fetch = previousFetch
+        if (previousBase === undefined) delete process.env.PLASMO_PUBLIC_REFINE_API_BASE
+        else process.env.PLASMO_PUBLIC_REFINE_API_BASE = previousBase
+      }
+    })
+  }
+})

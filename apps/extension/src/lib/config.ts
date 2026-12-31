@@ -52,7 +52,17 @@ export async function discoverCloudApiBase(): Promise<string> {
   try {
     const cached = await chrome.storage.local.get(DISCOVERY_CACHE_KEY)
     const entry = cached[DISCOVERY_CACHE_KEY]
-    if (entry && Date.now() - entry.ts < DISCOVERY_CACHE_TTL_MS) {
+    const now = Date.now()
+    // Only reuse ports discovery could have produced, and do not let a
+    // clock rollback keep a stale cache entry alive longer than the TTL.
+    if (
+      entry &&
+      CANDIDATE_PORTS.includes(entry.port) &&
+      typeof entry.ts === 'number' &&
+      Number.isFinite(entry.ts) &&
+      entry.ts <= now &&
+      now - entry.ts < DISCOVERY_CACHE_TTL_MS
+    ) {
       return `http://localhost:${entry.port}`
     }
   } catch {
